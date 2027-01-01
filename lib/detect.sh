@@ -131,11 +131,22 @@ doctor_report() {
     printf "    ${GREEN}✓${NC} detected: %s\n" "$usb"
     printf "    type: %s\n" "$(get_fs_type "$usb")"
     printf "    writable: %s\n" "$( [ -w "$usb" ] && echo yes || echo no )"
+    if [ ! -w "$usb" ]; then
+      printf "    ${YELLOW}!${NC} USB not writable from this shell. Try Shizuku/Shevery route or copy via Android file manager.\n"
+    fi
   else
     printf "    ${YELLOW}!${NC} no USB mount detected\n"
     printf "    ${DIM}Hint: plug in drive, unlock phone, run --find-usb for details.${NC}\n"
     printf "    ${DIM}In a VM/proot, USB may need /mnt/shared bridge (docs/DROID_VM_BRIDGE.md).${NC}\n"
   fi
+
+  printf "\n  ${BOLD}Shizuku/Shevery route:${NC}\n"
+  if command -v rish >/dev/null 2>&1; then
+    printf "    ${GREEN}✓${NC} rish found: %s\n" "$(command -v rish)"
+  else
+    printf "    ${DIM}- rish not found (ok if you don't use Shizuku shell)${NC}\n"
+  fi
+  printf "    ${DIM}See docs/SHIZUKU_SHEVERY_ROUTE.md for permission/access route.${NC}\n" 
 
   printf "\n  ${BOLD}Temp space:${NC}\n"
   if [ -n "${TMPDIR:-}" ]; then

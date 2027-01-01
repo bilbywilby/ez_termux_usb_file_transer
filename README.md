@@ -58,6 +58,7 @@ The menu shows inline hints (detected USB, free space, what to pick next) and sa
 | `./ez_usb_transfer.sh --restore <archive> --to <dir>` | Restores tar.gz / split backup |
 | `./ez_usb_transfer.sh --src <file> --bridge /mnt/shared/Download` | Copies backup to VM shared bridge |
 | `./scripts/droid_diag.sh` | Read-only diagnostics for VM/proot cases |
+| `./scripts/shizuku_check.sh` | Checks Shizuku/Shevery/rish availability |
 
 ## Real example (this repo's test case)
 
