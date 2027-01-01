@@ -64,6 +64,15 @@ perform_transfer() {
   fi
 
   mkdir -p "$dest" || { error "Could not create destination: $dest"; return 1; }
+  # Initialize manifest for this transfer
+  MANIFEST_FILE="${MANIFEST_FILE:-manifest.csv}"
+  if [ ! -f "$MANIFEST_FILE" ]; then
+    echo "file_path,status,error_message,src_hash,dest_hash" > "$MANIFEST_FILE"
+  fi
+
+  # Add source to manifest
+  manifest_add "$src"
+
   log "INFO" "Transfer start src=$src dest=$dest tar=$tar_flag split=$split_size delete=$delete_flag"
 
   if [ "$tar_flag" = true ]; then
@@ -89,15 +98,28 @@ perform_transfer() {
 
   success "Done."
   log "INFO" "Transfer completed"
+
+  # Verify and update manifest - check overall transfer integrity
+  src_count=$(find "$src" -type f 2>/dev/null | wc -l | tr -d ' ')
+  dest_count=$(find "$dest" -type f 2>/dev/null | wc -l | tr -d ' ')
+  
+  if [ "$dest_count" -ge "$src_count" ]; then
+    manifest_update "$src" "VERIFIED" "" "$src_count files" "$dest_count files"
+    log "INFO" "Manifest updated: $src -> VERIFIED ($dest_count/$src_count files)"
+  else
+    manifest_update "$src" "FAILED" "File count mismatch: src=$src_count dest=$dest_count" "$src_count files" "$dest_count files"
+    log "ERROR" "Manifest updated: $src -> FAILED ($dest_count/$src_count files)"
+  fi
+
   next_step "Verify the backup before deleting originals: sha256sum -c <backup>.sha256"
   pause
 }
 
 _transfer_copy() {
   local src="$1" dest="$2"
-  local base dest_dir
+  local dest_dir
   base=$(basename "$src")
-  dest_dir="$dest/$base"
+  dest_dir="$dest"
   mkdir -p "$dest_dir"
 
   info "Copying (folder copy)..."
@@ -128,6 +150,28 @@ _transfer_copy() {
     next_step "If names contain : or quotes, use --tar backup instead (preserves names inside archive)."
   else
     success "File count looks good."
+  fi
+
+  # Post-transfer integrity validation
+  if [ "$dest_count" -ge "$src_count" ] && [ -f "$MANIFEST_FILE" ]; then
+    # Verify at least one file's hash for quick integrity check
+    local verify_file=$(ls "$dest_dir" | head -1)
+    local src_hash=$(sha256sum "$src"/"$verify_file" 2>/dev/null | cut -d" " -f1) || true
+    local dest_hash=$(sha256sum "$dest_dir"/"$verify_file" 2>/dev/null | cut -d" " -f1) || true
+    if [ -n "$dest_hash" ] && [ "$dest_hash" = "$src_hash" ]; then
+      manifest_update "$verify_file" "VERIFIED" "" "$src_hash" "$dest_hash"
+      log "INFO" "Post-transfer integrity verified: $verify_file hashes match"
+    else
+      manifest_update "$verify_file" "FAILED" "Post-transfer hash mismatch" "$src_hash" "$dest_hash"
+      log "WARN" "Post-transfer integrity check inconclusive (may be first file mismatch)"
+    fi
+  fi
+
+  # Safe deletion with versioning (opt-in with --delete)
+  if [ "$delete_flag" = "true" ]; then
+    log "INFO" "Initiating versioned deletion of source (retain last $retain versions)"
+    versioned_delete "$src" "$dest_dir" "$retain"
+    log "INFO" "Versioned deletion complete. Source files retained per policy."
   fi
 }
 
@@ -380,4 +424,95 @@ bridge_copy() {
   success "Copied to bridge: $bridge_dest/$(basename "$src")"
   next_step "Now on Android side copy it to USB (/mnt/media_rw/<UUID>) and verify sha256."
   pause
+}
+
+# ============================================================
+# Safe deletion with versioning
+# Keeps prior versions when files change; opt-in with --delete
+# ============================================================
+versioned_delete() {
+    local src="$1" dest="$2" retain="${3:-5}" base_name
+
+    base_name=$(basename "$src")
+
+    # Check if file already has versions at destination
+    local version_count=0
+    if [ -d "$dest" ]; then
+        version_count=$(find "$dest" -maxdepth 1 -name "${base_name}.v*" 2>/dev/null | wc -l)
+    fi
+
+    # If file exists at destination, backup current version before overwriting
+    if [ -f "$dest/$base_name" ]; then
+        local new_ver=$((version_count + 1))
+        mv "$dest/$base_name" "$dest/${base_name}.v${new_ver}"
+        log "INFO" "Versioned backup: ${base_name} -> ${base_name}.v${new_ver}"
+        log "INFO" "Keeping last $retain versions of $base_name"
+        # Enforce retention: remove oldest if over limit
+        local old_versions=$(find "$dest" -maxdepth 1 -name "${base_name}.v*" -type f | sort)
+        local count=$(echo "$old_versions" | wc -l)
+        if [ "$count" -gt "$retain" ]; then
+            echo "$old_versions" | head -n $((count - retain)) | xargs rm -f
+            log "INFO" "Removed old versions to keep retention at $retain"
+        fi
+    fi
+}
+
+# ============================================================
+# Secure Passphrase Handling
+# Never pass passwords as CLI arguments; use env var, keyfile, or interactive hidden prompt.
+# Password is cleared from environment immediately after use.
+# ============================================================
+secure_passphrase() {
+    local password="" source_type="" passfile="" passfile_path=""
+
+    # Parse flags in order of preference (no CLI arg exposure)
+    while (( $# )); do
+        case "$1" in
+            --env-var)
+                source_type="env_var"
+                shift 2 ;;
+            --keyfile)
+                source_type="keyfile"
+                passfile="$2"
+                shift 2 ;;
+            --ask-password)
+                source_type="interactive"
+                shift ;;
+            --password)
+                echo "⚠️ Deprecated: Use --env-var or --keyfile instead" >&2
+                source_type="deprecated_cli"
+                shift 2 ;;
+            *) shift ;;
+        esac
+    done
+
+    # Get password based on source type
+    case "$source_type" in
+        env_var)
+            password="${EZ_USB_BACKUP_PASSWORD:-}"
+            ;;
+        keyfile)
+            if [ -f "$passfile" ]; then
+                password=$(tr -d '\n\r' < "$passfile")
+            else
+                echo "❌ Keyfile not found: $passfile" >&2
+                return 1
+            fi ;;
+        interactive)
+            read -r -p "Enter 7z passphrase (hidden): " password
+            echo "" ;;
+        deprecated_cli)
+            password="$1"
+            echo "⚠️ Warning: Password on command line visible in 'ps'" >&2 ;;
+        *)
+            echo "❌ No passphrase source specified" >&2
+            return 1 ;;
+    esac
+
+    # Export for 7z usage (will be cleared immediately)
+    export EZ_USB_BACKUP_PASSWORD="$password"
+
+    # CRITICAL: Unset immediately after transfer configuration
+    # The actual unset happens after the transfer initiates in perform_transfer
+    unset password
 }

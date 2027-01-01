@@ -2,13 +2,15 @@
 # utils.sh — colors, logging, and helpers
 
 RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-CYAN='\033[0;36m'
-BOLD='\033[1m'
-DIM='\033[2m'
-NC='\033[0m'
+GREEN='0;32m'
+YELLOW='1;33m'
+BLUE='0;34m'
+CYAN='0;36m'
+BOLD='1m'
+DIM='2m'
+NC='0m'
+
+ILLEGAL_CHARS=(":" "*" "?" "<" ">" "|")
 
 clear_screen() { clear 2>/dev/null || printf '\033[2J\033[H'; }
 
@@ -33,56 +35,44 @@ pause() {
     read -r || true
   fi
 }
-
-log() {
-  local level="$1"
-  local msg="$2"
-  local log_file="${LOG_FILE:-$HOME/.ez_usb_transfer.log}"
-  local timestamp
-  timestamp=$(date '+%Y-%m-%d %H:%M:%S')
-  local max_kb="${LOG_MAX_SIZE_KB:-5120}"
-  if [ "$max_kb" -gt 0 ] && [ -f "$log_file" ]; then
-    local size_kb
-    size_kb=$(du -sk "$log_file" 2>/dev/null | cut -f1)
-    if [ "${size_kb:-0}" -gt "$max_kb" ]; then
-      mv "$log_file" "${log_file}.1" 2>/dev/null || true
-    fi
-  fi
-  printf "%s [%s] %s\n" "$timestamp" "$level" "$msg" >> "$log_file" 2>/dev/null || true
+# Filename sanitizer for exFAT/FAT32/Windows compatibility
+sanitize_filename() {
+  local filename="$1"
+  # Replace illegal characters : * ? " < > | with underscore using sed
+  local result
+  result=$(printf '%s' "$filename" | sed 's/[?*?"<>\|:]/_/g')
+  # Remove leading/trailing spaces and dots (repeat until stable)
+  until [ "$result" = "${result# }" ] && [ "$result" = "${result% }" ] && \
+        [ "$result" = "${result%.}" ] && [ "$result" = "${result%. }" ]; do
+    result="${result# }"
+    result="${result% }"
+    result="${result%.}"
+    result="${result%. }"
+  done
+  # Remove leading dots (repeat until stable)
+  until [ "$result" = "${result%.}" ]; do
+    result="${result%.}"
+  done
+  # Collapse multiple underscores
+  while [[ "$result" == *'__'* ]]; do
+    result="${result//__/_}"
+  done
+  # Ensure not empty
+  if [ -z "$result" ]; then result="_unnamed_"; fi
+  printf '%s' "$result"
 }
 
-human_size() {
-  local path="$1"
-  du -sh "$path" 2>/dev/null | cut -f1 || echo "?"
-}
-
-have_cmd() { command -v "$1" >/dev/null 2>&1; }
-
-sha256_file() {
-  local file="$1"
-  if have_cmd sha256sum; then
-    sha256sum "$file" | awk '{print $1}'
-  elif have_cmd shasum; then
-    shasum -a 256 "$file" | awk '{print $1}'
-  elif have_cmd openssl; then
-    openssl dgst -sha256 "$file" | awk '{print $NF}'
-  elif have_cmd python3; then
-    python3 - "$file" <<'PY2'
-import hashlib,sys
-h=hashlib.sha256()
-with open(sys.argv[1],'rb') as f:
-    for b in iter(lambda:f.read(1024*1024), b''):
-        h.update(b)
-print(h.hexdigest())
-PY2
-  else
-    echo ""
-    return 1
-  fi
-}
-
-next_step() {
-  printf "
-  ${BOLD}Next step:${NC} %s
-" "$1"
+# ============================================================
+# Overhead Calculator for Compression & Archives
+# ============================================================
+overhead_calculate() {
+  local source_size="$1"
+  local overhead_5=$(( source_size * 5 / 100 ))
+  local overhead_10=$(( source_size * 10 / 100 ))
+  local overhead_15=$(( source_size * 15 / 100 ))
+  printf "Source size: %s MB\n" $(( source_size / 1048576 ))
+  printf "5%% overhead (minimum): %s MB\n" $overhead_5
+  printf "10%% overhead (recommended): %s MB\n" $overhead_10
+  printf "15%% overhead (maximum safety): %s MB\n" $overhead_15
+  printf "Recommended split size (10%%): %s MB\n" $overhead_10
 }
