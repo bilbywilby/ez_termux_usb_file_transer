@@ -94,3 +94,48 @@ find_usb_report() {
     printf "    - proot/VM: USB may not be passed into this namespace (see docs/DROID_VM_BRIDGE.md)\n"
   fi
 }
+
+# Environment health check
+doctor_report() {
+  header
+  printf "\n  ${BOLD}Doctor / Health Check${NC}\n\n"
+
+  printf "  ${BOLD}Tools:${NC}\n"
+  local t
+  for t in bash tar gzip sha256sum rsync python3 df du find awk split; do
+    if command -v "$t" >/dev/null 2>&1; then
+      printf "    ${GREEN}✓${NC} %-10s %s\n" "$t" "$(command -v "$t")"
+    else
+      printf "    ${YELLOW}!${NC} %-10s missing\n" "$t"
+    fi
+  done
+
+  printf "\n  ${BOLD}Storage:${NC}\n"
+  df -h "${HOME:-/}" /sdcard 2>/dev/null | awk 'NR==1 || NR>1 {print "    "$0}' || true
+
+  local usb
+  usb="$(detect_first_usb || true)"
+  printf "\n  ${BOLD}USB:${NC}\n"
+  if [ -n "$usb" ]; then
+    printf "    ${GREEN}✓${NC} detected: %s\n" "$usb"
+    printf "    type: %s\n" "$(get_fs_type "$usb")"
+    printf "    writable: %s\n" "$( [ -w "$usb" ] && echo yes || echo no )"
+  else
+    printf "    ${YELLOW}!${NC} no USB mount detected\n"
+    printf "    ${DIM}Hint: plug in drive, unlock phone, run --find-usb for details.${NC}\n"
+    printf "    ${DIM}In a VM/proot, USB may need /mnt/shared bridge (docs/DROID_VM_BRIDGE.md).${NC}\n"
+  fi
+
+  printf "\n  ${BOLD}Temp space:${NC}\n"
+  if [ -n "${TMPDIR:-}" ]; then
+    printf "    TMPDIR=%s\n" "$TMPDIR"
+    du -sh "${TMPDIR}" 2>/dev/null | awk '{print "    TMPDIR size: "$1}' || true
+  else
+    printf "    TMPDIR not set (using /tmp)\n"
+  fi
+
+  printf "\n  ${BOLD}Hints:${NC}\n"
+  printf "    - If phone is full: clear temp/cache before backup.\n"
+  printf "    - For large backups use: --tar --split 4096m\n"
+  printf "    - Always verify: sha256sum -c <backup>.sha256\n"
+}

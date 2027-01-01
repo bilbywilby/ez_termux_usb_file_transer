@@ -36,12 +36,17 @@ chmod +x ez_usb_transfer.sh scripts/*.sh
 # or
 ./ez_usb_transfer.sh --find-usb
 
-# 2) Back up a directory (recommended: verified tar.gz)
+# 2) Check environment (space/tools/USB writable)
+./ez_usb_transfer.sh --doctor
+
+# 3) Back up a directory (recommended: verified tar.gz)
 ./scripts/backup_tar.sh --src "$HOME/projects" --dest /mnt/media_rw/<UUID> --split 4096m --gzip-fast
 
-# 3) Verify
+# 4) Verify
 cd /mnt/media_rw/<UUID>
 sha256sum -c projects-backup-YYYY-MM-DD.tar.gz.sha256
+# or
+./ez_usb_transfer.sh --verify /mnt/media_rw/<UUID>/projects-backup-YYYY-MM-DD.tar.gz.sha256
 ```
 
 ## Repo layout
@@ -72,13 +77,26 @@ sha256sum -c projects-backup-YYYY-MM-DD.tar.gz.sha256
 
 ## Recommended backup commands
 
+### Guided interactive mode (CLUI)
+
+```sh
+./ez_usb_transfer.sh
+```
+
+The menu shows inline hints (detected USB, free space, recommended next step) and prompts for missing info.
+
 ### Folder backup (small/medium)
 
 ```sh
 ./ez_usb_transfer.sh --src "$HOME/projects" --dest auto
 ```
 
-### Large/full backup (recommended)
+### Large/full backup (recommended, with dry-run)
+
+```sh
+# preview first (no writes)
+./ez_usb_transfer.sh --src "$HOME" --dest auto --tar --split 4096m --dry-run
+```
 
 Use split `tar.gz` + SHA-256 (preserves permissions/symlinks/names; safer than raw exFAT copy):
 

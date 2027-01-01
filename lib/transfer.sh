@@ -164,12 +164,36 @@ _transfer_tar() {
     success "Checksum file: ${out}.sha256"
   fi
 
-  printf "\n  ${BOLD}Verify later with:${NC}\n"
+  printf "\n  ${BOLD}Verify now / later:${NC}\n"
   if [ -n "$split_size" ]; then
     printf "    cd '%s' && sha256sum -c '%s.sha256'\n" "$dest" "$(basename "$out")"
-    printf "    cat '%s.part-'* | gzip -dc | tar -tf - | head\n" "$(basename "$out")"
+    printf "    cat '%s.part-'* | gzip -dc | tar -tf - >/dev/null && echo TAR_OK\n" "$(basename "$out")"
   else
     printf "    cd '%s' && sha256sum -c '%s.sha256'\n" "$dest" "$(basename "$out")"
-    printf "    tar -tzf '%s' | head\n" "$(basename "$out")"
+    printf "    tar -tzf '%s' >/dev/null && echo TAR_OK\n" "$(basename "$out")"
   fi
+}
+
+verify_sha256_file() {
+  local sha_file="$1"
+  if [ -z "$sha_file" ]; then
+    error "No .sha256 file provided."
+    printf "  ${DIM}Hint: pass a path like /mnt/media_rw/<UUID>/home-backup-YYYY-MM-DD.tar.gz.sha256${NC}\n"
+    return 1
+  fi
+  if [ ! -f "$sha_file" ]; then
+    error "File not found: $sha_file"
+    return 1
+  fi
+  local dir
+  dir=$(dirname "$sha_file")
+  info "Verifying checksums in: $dir"
+  (cd "$dir" && sha256sum -c "$(basename "$sha_file")")
+  local rc=$?
+  if [ $rc -eq 0 ]; then
+    success "All checksums OK."
+  else
+    error "Checksum verification FAILED (exit $rc)."
+  fi
+  return $rc
 }
