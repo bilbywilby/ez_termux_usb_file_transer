@@ -13,7 +13,7 @@ while read -r src tgt fstype opts _rest; do
     /mnt/media_rw/*|/storage/*|/media/*) ;;
     *) continue ;;
   esac
-  echo "MOUNT: $tgt"
+  echo "FOUND USB: $tgt"
   echo "  source: $src"
   echo "  type:   $fstype"
   echo "  opts:   $opts"
@@ -21,7 +21,7 @@ while read -r src tgt fstype opts _rest; do
     echo "  access: readable=$([ -r "$tgt" ] && echo yes || echo no) writable=$([ -w "$tgt" ] && echo yes || echo no)"
     df -h "$tgt" 2>/dev/null | awk 'NR==2 {print "  space:  "$2" total, "$3" used, "$4" free ("$5")"}' || true
     echo "  top-level:"
-    ls -la "$tgt" 2>&1 | head -10 | sed 's/^/    /'
+    ls -la "$tgt" 2>&1 | head -10 | sed 's/^/    /' || true
   fi
   echo
   found=1
@@ -34,14 +34,19 @@ for cand in /mnt/media_rw/* /storage/* /media/* "$HOME"/storage/external-*; do
   ls -ld "$cand" 2>&1 | sed 's/^/  /' || true
 done
 
+echo
 if [ "$found" -eq 0 ]; then
+  echo "RESULT: No USB/removable filesystem mount found."
   echo
-  echo "No USB/removable filesystem mount found."
-  echo "Checks:"
-  echo "  - Is the drive plugged in and unlocked?"
-  echo "  - On Android, look for /mnt/media_rw/<UUID> (e.g. A6A0-C17C)"
-  echo "  - In Termux: termux-setup-storage && ls ~/storage/"
-  echo "  - In proot/VM: USB may not be passed into this namespace."
-  echo "    Use /mnt/shared (virtiofs/shared storage) as a bridge, then copy to USB from Android side."
-  echo "  - Debug: grep -E 'vfat|exfat|ntfs|fuseblk|media_rw' /proc/mounts"
+  echo "What to try:"
+  echo "  1. Plug in the USB drive and unlock your phone."
+  echo "  2. On Termux: run 'termux-setup-storage' then check ~/storage/"
+  echo "  3. Check mounts manually: grep -E 'vfat|exfat|ntfs|fuseblk|media_rw' /proc/mounts"
+  echo "  4. In a VM/proot, USB may not be passed into this environment."
+  echo "     Use /mnt/shared (shared storage) as a bridge, then copy to USB from Android."
+  echo "     See docs/DROID_VM_BRIDGE.md"
+else
+  echo "RESULT: USB mount(s) found above."
+  echo "Next step: use the mount path as --dest, e.g.:"
+  echo "  bash ./ez_usb_transfer.sh --src \"\$HOME/projects\" --dest /mnt/media_rw/<UUID> --tar --split 4096m"
 fi

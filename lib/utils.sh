@@ -27,7 +27,12 @@ info()    { printf "  ${BLUE}ℹ${NC} %s\n" "$1"; }
 success() { printf "  ${GREEN}✓${NC} %s\n" "$1"; }
 warn()    { printf "  ${YELLOW}⚠${NC} %s\n" "$1"; }
 error()   { printf "  ${RED}✗${NC} %s\n" "$1"; }
-pause()   { printf "\n  ${DIM}Press Enter to continue...${NC}"; read -r; }
+pause() {
+  if [ -t 0 ]; then
+    printf "\n  ${DIM}Press Enter to continue...${NC}"
+    read -r || true
+  fi
+}
 
 log() {
   local level="$1"
@@ -49,4 +54,35 @@ log() {
 human_size() {
   local path="$1"
   du -sh "$path" 2>/dev/null | cut -f1 || echo "?"
+}
+
+have_cmd() { command -v "$1" >/dev/null 2>&1; }
+
+sha256_file() {
+  local file="$1"
+  if have_cmd sha256sum; then
+    sha256sum "$file" | awk '{print $1}'
+  elif have_cmd shasum; then
+    shasum -a 256 "$file" | awk '{print $1}'
+  elif have_cmd openssl; then
+    openssl dgst -sha256 "$file" | awk '{print $NF}'
+  elif have_cmd python3; then
+    python3 - "$file" <<'PY2'
+import hashlib,sys
+h=hashlib.sha256()
+with open(sys.argv[1],'rb') as f:
+    for b in iter(lambda:f.read(1024*1024), b''):
+        h.update(b)
+print(h.hexdigest())
+PY2
+  else
+    echo ""
+    return 1
+  fi
+}
+
+next_step() {
+  printf "
+  ${BOLD}Next step:${NC} %s
+" "$1"
 }

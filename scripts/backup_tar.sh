@@ -39,8 +39,9 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$SRC" ] && [ -n "$DEST" ] || { usage; exit 2; }
-[ -d "$SRC" ] || { echo "ERROR: source not found: $SRC" >&2; exit 1; }
-[ -d "$DEST" ] || { echo "ERROR: dest not found: $DEST" >&2; exit 1; }
+[ -d "$SRC" ] || { echo "ERROR: source not found: $SRC" >&2; echo "Hint: check the path. Example: --src "$HOME/projects"" >&2; exit 1; }
+[ -d "$DEST" ] || { echo "ERROR: dest not found: $DEST" >&2; echo "Hint: run ./scripts/find_usb.sh to find your USB mount (example: /mnt/media_rw/A6A0-C17C)" >&2; exit 1; }
+[ -w "$DEST" ] || { echo "ERROR: destination is not writable: $DEST" >&2; echo "Hint: replug USB / unlock phone / check mount permissions." >&2; exit 1; }
 
 base="$(basename "$SRC")"
 label="${NAME:-$base}"

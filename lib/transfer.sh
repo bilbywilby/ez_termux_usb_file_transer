@@ -7,26 +7,50 @@ perform_transfer() {
   local delete_flag="${3:-false}"
   local tar_flag="${4:-false}"
   local split_size="${5:-}"
+  local dry_run="${6:-false}"
 
   header
   printf "\n  ${BOLD}Transfer Plan${NC}\n\n"
   printf "  Source : ${BOLD}%s${NC}\n" "$src"
   printf "  Dest   : ${BOLD}%s${NC}\n" "$dest"
-  printf "  Mode   : %s\n" "$( [ "$tar_flag" = true ] && echo "tar.gz archive" || echo "folder copy" )"
+  printf "  Mode   : %s\n" "$( [ "$tar_flag" = true ] && echo "tar.gz archive (recommended for large backups)" || echo "folder copy" )"
   [ -n "$split_size" ] && printf "  Split  : %s\n" "$split_size"
   printf "  Delete : %s\n" "$delete_flag"
+  printf "  Dry run: %s\n" "$dry_run"
   printf "\n"
 
-  if [ ! -d "$src" ]; then error "Source not found: $src"; log "ERROR" "Source missing: $src"; pause; return 1; fi
-  if [ ! -d "$dest" ]; then error "Destination not found: $dest"; log "ERROR" "Dest missing: $dest"; pause; return 1; fi
+  if [ ! -d "$src" ]; then error "Source not found: $src"; log "ERROR" "Source missing: $src"; next_step "Check the path. Example: --src \"$HOME/projects\""; pause; return 1; fi
+  if [ ! -d "$dest" ]; then error "Destination not found: $dest"; log "ERROR" "Dest missing: $dest"; next_step "Run: bash ./ez_usb_transfer.sh --find-usb  (then use the mount path it shows)"; pause; return 1; fi
+  if [ ! -w "$dest" ]; then error "Destination is not writable: $dest"; log "ERROR" "Dest not writable: $dest"; next_step "Check USB lock/permissions, or replug the drive. On Android it should be /mnt/media_rw/<UUID>."; pause; return 1; fi
 
-  local src_size
+  local src_size src_kb dest_free_kb dest_free
   src_size=$(du -sh "$src" 2>/dev/null | cut -f1)
-  local dest_free
+  src_kb=$(du -sk "$src" 2>/dev/null | cut -f1)
   dest_free=$(df -h "$dest" 2>/dev/null | awk 'NR==2 {print $4}')
+  dest_free_kb=$(df -Pk "$dest" 2>/dev/null | awk 'NR==2 {print $4}')
   printf "  Source size : %s\n" "${src_size:-?}"
   printf "  Dest free   : %s\n" "${dest_free:-?}"
+  if [ -n "${src_kb:-}" ] && [ -n "${dest_free_kb:-}" ] && [ "$dest_free_kb" -gt 0 ] && [ "$src_kb" -gt "$dest_free_kb" ]; then
+    warn "Source may be larger than free space on destination."
+    printf "  ${DIM}Hint: free space on USB/phone, or back up a smaller folder first.${NC}\n"
+  fi
   printf "\n"
+
+  if [ "$dry_run" = "true" ]; then
+    warn "DRY RUN: no files will be written."
+    log "INFO" "Dry run src=$src dest=$dest tar=$tar_flag split=$split_size"
+    if [ "$tar_flag" = true ]; then
+      printf "  Would create: %s/%s-backup-$(date +%Y-%m-%d).tar.gz%s\n" "$dest" "$(basename "$src")" "$( [ -n "$split_size" ] && echo ".part-*" || echo "" )"
+      printf "  Would write:  SHA-256 checksum file (.sha256)\n"
+      printf "  Would NOT:    delete source files\n"
+    else
+      printf "  Would copy:   %s -> %s/%s\n" "$src" "$dest" "$(basename "$src")"
+      printf "  Would NOT:    delete source files\n"
+    fi
+    next_step "If this looks right, run the same command without --dry-run."
+    pause
+    return 0
+  fi
 
   printf "  ${BOLD}>${NC} Proceed? (y/N): "
   read -r confirm
@@ -34,7 +58,7 @@ perform_transfer() {
     warn "Cancelled."; pause; return 1
   fi
 
-  mkdir -p "$dest"
+  mkdir -p "$dest" || { error "Could not create destination: $dest"; return 1; }
   log "INFO" "Transfer start src=$src dest=$dest tar=$tar_flag split=$split_size delete=$delete_flag"
 
   if [ "$tar_flag" = true ]; then
@@ -45,6 +69,7 @@ perform_transfer() {
 
   if [ "$delete_flag" = true ]; then
     printf "\n  ${RED}${BOLD}DANGER:${NC} This will delete the source: %s\n" "$src"
+    printf "  ${DIM}Only do this after you verify the backup.${NC}\n"
     printf "  Type DELETE to confirm: "
     read -r confirm2
     if [ "$confirm2" = "DELETE" ]; then
@@ -52,13 +77,14 @@ perform_transfer() {
       success "Source deleted."
       log "WARN" "Source deleted: $src"
     else
-      warn "Delete not confirmed. Source kept."
+      warn "Delete not confirmed. Source kept (safe choice)."
       log "INFO" "Delete skipped (not confirmed)"
     fi
   fi
 
   success "Done."
   log "INFO" "Transfer completed"
+  next_step "Verify the backup before deleting originals: sha256sum -c <backup>.sha256"
   pause
 }
 
@@ -94,6 +120,7 @@ _transfer_copy() {
   if [ "$dest_count" -lt "$src_count" ]; then
     warn "Destination has fewer files. Check errors above (exFAT name/permission issues are common)."
     log "WARN" "File count mismatch src=$src_count dest=$dest_count"
+    next_step "If names contain : or quotes, use --tar backup instead (preserves names inside archive)."
   else
     success "File count looks good."
   fi
@@ -144,6 +171,7 @@ _transfer_tar() {
 
   if [ -e "$out" ] || ls "$out".part-* >/dev/null 2>&1; then
     warn "Output already exists: $out (or parts). Choose a different dest or rename existing backup."
+    next_step "Rename/move the existing backup, or wait until tomorrow for a new date stamp."
     return 1
   fi
 
@@ -154,14 +182,22 @@ _transfer_tar() {
     success "Archive parts created:"
     ls -lh "${out}.part-"* | sed 's/^/    /'
     info "Writing SHA-256 checksums..."
-    (cd "$dest" && sha256sum "$(basename "$out").part-"* > "$(basename "$out").sha256")
-    success "Checksum file: ${out}.sha256"
+    if command -v sha256sum >/dev/null 2>&1; then
+      (cd "$dest" && sha256sum "$(basename "$out").part-"* > "$(basename "$out").sha256")
+      success "Checksum file: ${out}.sha256"
+    else
+      warn "sha256sum not found; checksum file not created. Install coreutils or verify manually."
+    fi
   else
     tar -C "$(dirname "$src")" -cpf - "$base" | gzip -1 > "$out"
     success "Archive created: $out"
     info "Writing SHA-256 checksum..."
-    (cd "$dest" && sha256sum "$(basename "$out")" > "${out}.sha256")
-    success "Checksum file: ${out}.sha256"
+    if command -v sha256sum >/dev/null 2>&1; then
+      (cd "$dest" && sha256sum "$(basename "$out")" > "${out}.sha256")
+      success "Checksum file: ${out}.sha256"
+    else
+      warn "sha256sum not found; checksum file not created. Install coreutils or verify manually."
+    fi
   fi
 
   printf "\n  ${BOLD}Verify now / later:${NC}\n"
@@ -183,17 +219,29 @@ verify_sha256_file() {
   fi
   if [ ! -f "$sha_file" ]; then
     error "File not found: $sha_file"
+    next_step "Check the path on the USB (run --find-usb to locate the mount)."
     return 1
   fi
   local dir
   dir=$(dirname "$sha_file")
   info "Verifying checksums in: $dir"
-  (cd "$dir" && sha256sum -c "$(basename "$sha_file")")
+  if command -v sha256sum >/dev/null 2>&1; then
+    (cd "$dir" && sha256sum -c "$(basename "$sha_file")")
+  elif command -v shasum >/dev/null 2>&1; then
+    (cd "$dir" && shasum -a 256 -c "$(basename "$sha_file")")
+  else
+    error "No checksum tool found (need sha256sum or shasum)."
+    next_step "Install coreutils, or use python3 to compute hashes manually."
+    return 1
+  fi
   local rc=$?
   if [ $rc -eq 0 ]; then
-    success "All checksums OK."
+    success "All checksums OK. Your backup files match the recorded hashes."
+    next_step "Safe to keep this backup. Do not delete originals until you have verified at least once."
   else
     error "Checksum verification FAILED (exit $rc)."
+    printf "  ${DIM}What this means: a file is missing or changed/corrupted. Do not delete originals.${NC}\n"
+    next_step "Re-copy the backup and verify again."
   fi
   return $rc
 }
