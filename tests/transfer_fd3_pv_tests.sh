@@ -23,8 +23,12 @@ WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ez_transfer_test.XXXXXX")"
 chmod 0700 "$WORK_DIR"
 
 cleanup_work_dir() {
-  rm -rf -- "$WORK_DIR"
+  # Avoid parent cleanup being triggered by subshell EXIT trap chaining in bash.
+  if [ "${_TEST_MAIN_PID:-}" = "${BASHPID:-$$}" ]; then
+    rm -rf -- "$WORK_DIR"
+  fi
 }
+_TEST_MAIN_PID="${BASHPID:-$$}"
 trap cleanup_work_dir EXIT
 
 pass_case() {
@@ -59,7 +63,7 @@ for arg in "$@"; do
   fi
   prev="$arg"
 done
-if ! { : <&3; } 2>/dev/null; then
+if ! ( true <&3 ) 2>/dev/null; then
   printf 'openssl: fd 3 closed\n' >&2
   exit 2
 fi
@@ -109,7 +113,7 @@ FD3_STATUS_FILE="$WORK_DIR/fd3_ok.status"
   . "$TRANSFER_LIB"
   prepare_passphrase_fd3 keyfile "$KEY_FILE"
   archive_encrypt_stream "$SRC_DIR" "$OUT_OK" ""
-  if { : <&3; } 2>/dev/null; then
+  if ( true <&3 ) 2>/dev/null; then
     printf 'OPEN\n' > "$FD3_STATUS_FILE"
   else
     printf 'CLOSED\n' > "$FD3_STATUS_FILE"
@@ -135,7 +139,7 @@ set +e
   . "$TRANSFER_LIB"
   prepare_passphrase_fd3 keyfile "$WORK_DIR/nonexistent_key" >/dev/null 2>&1
   rc=$?
-  if { : <&3; } 2>/dev/null; then
+  if ( true <&3 ) 2>/dev/null; then
     printf 'OPEN:%d\n' "$rc" > "$ERR_STATUS_FILE"
   else
     printf 'CLOSED:%d\n' "$rc" > "$ERR_STATUS_FILE"

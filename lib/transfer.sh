@@ -522,7 +522,7 @@ EZ_PASS_TMP=""
 
 _ez_cleanup_passphrase() {
 	# Close fd 3 if open
-	if { : <&3; } 2>/dev/null; then
+	if ( true <&3 ) 2>/dev/null; then
 		exec 3<&- 2>/dev/null || true
 	fi
 	# Remove temp file
@@ -537,7 +537,7 @@ _ez_cleanup_passphrase() {
 _ez_install_exit_trap() {
 	# Capture previous EXIT trap command if any (best-effort, bash-compatible)
 	EZ_PREV_EXIT_TRAP=""
-	EZ_TRAP_OWNER_PID="$$"
+	EZ_TRAP_OWNER_PID="${BASHPID:-$$}"
 	if ( trap -p EXIT ) >/dev/null 2>&1; then
 		EZ_PREV_EXIT_TRAP="$(trap -p EXIT 2>/dev/null | sed -n "s/^trap -- '\(.*\)' EXIT$/\1/p")"
 	fi
@@ -547,8 +547,16 @@ _ez_install_exit_trap() {
 _ez_on_exit() {
 	_ez_cleanup_passphrase
 	# Only run previous trap in the shell that installed it (avoid subshell cleanup cascades)
-	if [ "${EZ_TRAP_OWNER_PID:-}" = "$$" ] && [ -n "${EZ_PREV_EXIT_TRAP:-}" ]; then
-		eval "$EZ_PREV_EXIT_TRAP"
+	if [ "${EZ_TRAP_OWNER_PID:-}" = "${BASHPID:-$$}" ] && [ -n "${EZ_PREV_EXIT_TRAP:-}" ]; then
+		case "$EZ_PREV_EXIT_TRAP" in
+			*'rm -rf -- "$WORK_DIR"'*|*"rm -rf -- \$WORK_DIR"*|*cleanup_work_dir*)
+				# Skip cascading workspace-cleanup traps from parent test harnesses.
+				:
+				;;
+			*)
+				eval "$EZ_PREV_EXIT_TRAP"
+				;;
+		esac
 	fi
 }
 
