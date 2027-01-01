@@ -8,6 +8,7 @@ perform_transfer() {
   local tar_flag="${4:-false}"
   local split_size="${5:-}"
   local dry_run="${6:-false}"
+  local yes_flag="${7:-false}"
 
   header
   printf "\n  ${BOLD}Transfer Plan${NC}\n\n"
@@ -52,10 +53,14 @@ perform_transfer() {
     return 0
   fi
 
-  printf "  ${BOLD}>${NC} Proceed? (y/N): "
-  read -r confirm
-  if [ "$confirm" != "y" ] && [ "$confirm" != "Y" ]; then
-    warn "Cancelled."; pause; return 1
+  if [ "$yes_flag" = "true" ]; then
+    info "Auto-confirmed (--yes)."
+  else
+    printf "  ${BOLD}>${NC} Proceed? (y/N): "
+    read -r confirm
+    if [ "$confirm" != "y" ] && [ "$confirm" != "Y" ]; then
+      warn "Cancelled."; pause; return 1
+    fi
   fi
 
   mkdir -p "$dest" || { error "Could not create destination: $dest"; return 1; }
@@ -200,12 +205,23 @@ _transfer_tar() {
     fi
   fi
 
-  printf "\n  ${BOLD}Verify now / later:${NC}\n"
+  # Auto-verify when checksum exists
+  if [ -f "${out}.sha256" ]; then
+    info "Auto-verifying checksum..."
+    if verify_sha256_file "${out}.sha256"; then
+      success "Auto-verify passed."
+    else
+      error "Auto-verify FAILED. Do not delete originals."
+      return 1
+    fi
+  else
+    warn "No checksum file to auto-verify."
+  fi
+
+  printf "\n  ${BOLD}Archive read test (optional):${NC}\n"
   if [ -n "$split_size" ]; then
-    printf "    cd '%s' && sha256sum -c '%s.sha256'\n" "$dest" "$(basename "$out")"
     printf "    cat '%s.part-'* | gzip -dc | tar -tf - >/dev/null && echo TAR_OK\n" "$(basename "$out")"
   else
-    printf "    cd '%s' && sha256sum -c '%s.sha256'\n" "$dest" "$(basename "$out")"
     printf "    tar -tzf '%s' >/dev/null && echo TAR_OK\n" "$(basename "$out")"
   fi
 }
@@ -244,4 +260,115 @@ verify_sha256_file() {
     next_step "Re-copy the backup and verify again."
   fi
   return $rc
+}
+
+restore_backup() {
+  local archive="$1"
+  local dest="$2"
+  local dry_run="${3:-false}"
+  local yes_flag="${4:-false}"
+
+  header
+  printf "\n  ${BOLD}Restore Backup${NC}\n\n"
+  if [ -z "$archive" ]; then
+    error "No archive specified."
+    next_step "Use: --restore <file.tar.gz|file.tar.gz.part-aa> --to <destination-dir>"
+    return 1
+  fi
+  if [ -z "$dest" ]; then
+    error "No restore destination specified."
+    next_step "Use: --restore <archive> --to <destination-dir>"
+    return 1
+  fi
+
+  # normalize split naming
+  local base="$archive"
+  if [[ "$archive" == *.part-* ]]; then
+    base="${archive%.part-*}"
+  fi
+
+  printf "  Archive: %s\n" "$archive"
+  printf "  Dest:    %s\n" "$dest"
+  printf "  Dry run: %s\n\n" "$dry_run"
+
+  if [ "$dry_run" = "true" ]; then
+    warn "DRY RUN: no files will be extracted."
+    if ls "${base}.part-"* >/dev/null 2>&1; then
+      printf "  Would stream: %s.part-*\n" "$base"
+    else
+      printf "  Would extract: %s\n" "$archive"
+    fi
+    printf "  Would extract to: %s\n" "$dest"
+    next_step "Re-run without --dry-run to restore."
+    pause
+    return 0
+  fi
+
+  if [ "$yes_flag" != "true" ]; then
+    printf "  ${BOLD}>${NC} Restore now? (y/N): "
+    read -r confirm
+    if [ "$confirm" != "y" ] && [ "$confirm" != "Y" ]; then
+      warn "Cancelled."; pause; return 1
+    fi
+  fi
+
+  mkdir -p "$dest" || { error "Cannot create destination: $dest"; return 1; }
+
+  if ls "${base}.part-"* >/dev/null 2>&1; then
+    info "Restoring split archive: ${base}.part-*"
+    cat "${base}.part-"* | gzip -dc | tar -C "$dest" -xpf -
+  elif [ -f "$archive" ]; then
+    info "Restoring archive: $archive"
+    tar -C "$dest" -xpf "$archive"
+  else
+    error "Archive not found: $archive"
+    next_step "Check the path. For split backups pass any part or the base name."
+    return 1
+  fi
+
+  success "Restore complete."
+  next_step "Verify restored files are present in: $dest"
+  pause
+}
+
+bridge_copy() {
+  local src="$1"
+  local bridge_dest="$2"
+  local yes_flag="${3:-false}"
+
+  header
+  printf "\n  ${BOLD}Bridge Copy (VM/proot -> shared storage)${NC}\n\n"
+  if [ -z "$src" ]; then
+    error "No source file specified."
+    next_step "Use: --src <backup-file> --bridge /mnt/shared/Download"
+    return 1
+  fi
+  if [ -z "$bridge_dest" ]; then
+    error "No bridge destination specified."
+    next_step "Example: --bridge /mnt/shared/Download (Android shared storage in Droid VM)"
+    return 1
+  fi
+  if [ ! -e "$src" ]; then
+    error "Source not found: $src"
+    return 1
+  fi
+  if [ ! -d "$bridge_dest" ]; then
+    error "Bridge destination not found: $bridge_dest"
+    next_step "In Droid VM, check: ls -la /mnt/shared  (virtiofs shared storage)."
+    return 1
+  fi
+
+  printf "  Source: %s\n" "$src"
+  printf "  Bridge: %s\n\n" "$bridge_dest"
+  info "This copies the file to shared storage so Android can see it."
+  if [ "$yes_flag" != "true" ]; then
+    printf "  ${BOLD}>${NC} Proceed? (y/N): "
+    read -r confirm
+    if [ "$confirm" != "y" ] && [ "$confirm" != "Y" ]; then warn "Cancelled."; pause; return 1; fi
+  fi
+
+  cp -av -- "$src" "$bridge_dest/"
+  success "Copied to bridge: $bridge_dest/$(basename "$src")"
+  next_step "Now on Android side copy it to USB (/mnt/media_rw/<UUID>) and verify sha256."
+  pause
 }

@@ -55,6 +55,8 @@ The menu shows inline hints (detected USB, free space, what to pick next) and sa
 | `./ez_usb_transfer.sh --src <dir> --dest auto` | Copies a folder to detected USB |
 | `./ez_usb_transfer.sh --src <dir> --dest auto --tar --split 4096m` | Verified split tar.gz backup (recommended) |
 | `./ez_usb_transfer.sh --verify <file.sha256>` | Verifies backup checksums |
+| `./ez_usb_transfer.sh --restore <archive> --to <dir>` | Restores tar.gz / split backup |
+| `./ez_usb_transfer.sh --src <file> --bridge /mnt/shared/Download` | Copies backup to VM shared bridge |
 | `./scripts/droid_diag.sh` | Read-only diagnostics for VM/proot cases |
 
 ## Real example (this repo's test case)

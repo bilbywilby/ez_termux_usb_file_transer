@@ -46,7 +46,11 @@ MODE="interactive"
 DELETE_FLAG=false
 TAR_FLAG=false
 DRY_RUN=false
+YES_FLAG=false
 VERIFY_FILE=""
+RESTORE_FILE=""
+RESTORE_TO=""
+BRIDGE_DEST=""
 SPLIT_SIZE="${SPLIT_SIZE:-}"
 
 show_help() {
@@ -72,6 +76,10 @@ ${BOLD:-}Options:${NC:-}
   --tar                      Backup as a .tar.gz archive (recommended for large backups)
   --split <size>             Split archive parts (e.g. 4096m). Implies --tar
   --dry-run                  Show plan only; do not copy/write
+  --yes                      Skip "Proceed?" prompt (non-interactive safe mode; --delete still confirms)
+  --restore <archive>        Restore a .tar.gz or split .tar.gz.part-* set
+  --to <dir>                 Destination directory for --restore
+  --bridge <dir>             Copy a backup file to a shared bridge dir (e.g. /mnt/shared/Download)
   --delete                   Delete source after successful verified copy (DANGEROUS)
   -h, --help                 Show this help
 
@@ -109,6 +117,10 @@ parse_args() {
       --tar) TAR_FLAG=true; shift ;;
       --split) TAR_FLAG=true; SPLIT_SIZE="${2:-}"; shift 2 ;;
       --dry-run) DRY_RUN=true; shift ;;
+      --yes) YES_FLAG=true; shift ;;
+      --restore) MODE="restore"; RESTORE_FILE="${2:-}"; shift 2 ;;
+      --to) RESTORE_TO="${2:-}"; shift 2 ;;
+      --bridge) MODE="bridge"; BRIDGE_DEST="${2:-}"; shift 2 ;;
       -h|--help) show_help; exit 0 ;;
       *) error "Unknown option: $1"; show_help; exit 1 ;;
     esac
@@ -196,7 +208,7 @@ menu_transfer() {
   local tar_flag="$2"
   require_source_dest
   [ -z "$SOURCE" ] || [ -z "$DEST" ] && return
-  perform_transfer "$SOURCE" "$DEST" "$delete_flag" "$tar_flag" "$SPLIT_SIZE" "$DRY_RUN"
+  perform_transfer "$SOURCE" "$DEST" "$delete_flag" "$tar_flag" "$SPLIT_SIZE" "$DRY_RUN" "$YES_FLAG"
 }
 
 menu_transfer_tar() {
@@ -213,7 +225,7 @@ menu_transfer_tar() {
   printf "  ${BOLD}>${NC} Dry run first? (y/N): "
   read -r dr
   if [ "$dr" = "y" ] || [ "$dr" = "Y" ]; then DRY_RUN=true; else DRY_RUN=false; fi
-  perform_transfer "$SOURCE" "$DEST" false true "$SPLIT_SIZE" "$DRY_RUN"
+  perform_transfer "$SOURCE" "$DEST" false true "$SPLIT_SIZE" "$DRY_RUN" "$YES_FLAG"
 }
 
 menu_verify() {
@@ -331,7 +343,7 @@ run_non_interactive() {
     echo "Hint: pass an existing folder, e.g. --src "$HOME/projects"" >&2
     exit 1
   fi
-  perform_transfer "$SOURCE" "$DEST" "$DELETE_FLAG" "$TAR_FLAG" "$SPLIT_SIZE" "$DRY_RUN"
+  perform_transfer "$SOURCE" "$DEST" "$DELETE_FLAG" "$TAR_FLAG" "$SPLIT_SIZE" "$DRY_RUN" "$YES_FLAG"
 }
 
 main() {
@@ -341,6 +353,8 @@ main() {
     find-usb) find_usb_report ;;
     doctor) doctor_report ;;
     verify) verify_sha256_file "$VERIFY_FILE" ;;
+    restore) restore_backup "$RESTORE_FILE" "$RESTORE_TO" "$DRY_RUN" "$YES_FLAG" ;;
+    bridge) bridge_copy "$SOURCE" "$BRIDGE_DEST" "$YES_FLAG" ;;
     non-interactive) run_non_interactive ;;
     interactive) preflight_check; while true; do menu_main; done ;;
   esac
