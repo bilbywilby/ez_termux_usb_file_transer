@@ -2,6 +2,8 @@
 
 Real-world issues encountered while backing up Android/Termux/VM files to a USB flash drive.
 
+See also: [PIXEL_TERMINAL_ACCESS.md](PIXEL_TERMINAL_ACCESS.md) for why files/USB may not be visible across Termux, Android, and the Droid VM terminal.
+
 ## 1) "No USB/removable filesystem mount found"
 
 **Symptoms**
@@ -92,3 +94,22 @@ Also confirm free space first (`df -h ~`).
 ## 7) USB mounted on Android but not visible in Droid VM
 
 See [DROID_VM_BRIDGE.md](DROID_VM_BRIDGE.md). This is a namespace issue, not a broken USB.
+
+## 8) "I can't get files across Termux, Droid terminal, and Pixel files"
+
+This is usually expected isolation, not data loss:
+
+- **Termux can't see Android shared files?** Run `termux-setup-storage` and accept the permission prompt.
+- **Droid VM can't see USB or /sdcard?** The VM is a separate Linux environment. USB may be mounted on Android only.
+- **Fix:** copy from VM to `/mnt/shared/Download/` (virtiofs shared storage), then copy from Android (`/sdcard/Download`) to USB (`/mnt/media_rw/<UUID>`).
+- **Termux vs Droid VM homes are different disks/environments.** Use shared storage or a tarball to move files between them.
+
+Quick checks:
+```sh
+# in Termux
+ls ~/storage/shared
+
+# in Droid VM
+grep -E 'virtiofs|/mnt/shared|media_rw' /proc/mounts
+ls -la /mnt/shared
+```

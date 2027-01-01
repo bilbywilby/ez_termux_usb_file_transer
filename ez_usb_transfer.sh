@@ -319,12 +319,16 @@ run_non_interactive() {
   if [ -z "$DEST" ]; then DEST="$(detect_first_usb || true)"; fi
   if [ -z "$DEST" ]; then
     log "ERROR" "No USB drive found"
-    echo "No USB drive detected. Plug one in and re-run, or pass --dest /path." >&2
-    echo "Hint: run ./ez_usb_transfer.sh --find-usb" >&2
+    echo "No USB drive detected." >&2
+    echo "What to do:" >&2
+    echo "  1) Plug in the USB drive and unlock the phone" >&2
+    echo "  2) Run: bash ./ez_usb_transfer.sh --find-usb" >&2
+    echo "  3) If you're in a VM/proot and USB never appears, use /mnt/shared bridge (docs/DROID_VM_BRIDGE.md)" >&2
     exit 1
   fi
   if [ -z "$SOURCE" ] || [ ! -d "$SOURCE" ]; then
     echo "Source not found: ${SOURCE:-<empty>}" >&2
+    echo "Hint: pass an existing folder, e.g. --src "$HOME/projects"" >&2
     exit 1
   fi
   perform_transfer "$SOURCE" "$DEST" "$DELETE_FLAG" "$TAR_FLAG" "$SPLIT_SIZE" "$DRY_RUN"

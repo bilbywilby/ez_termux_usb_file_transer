@@ -70,7 +70,8 @@ MOUNT: /mnt/media_rw/A6A0-C17C
 What worked in practice:
 - `$HOME` backed up as split `tar.gz` parts + `sha256sum -c` verified.
 - `/sdcard` backed up as `tar.gz` + verified.
-- A Debian VM (`droid`) couldn't see the USB, so backup was copied via `/mnt/shared` (virtiofs) to Android, then to USB. See [docs/DROID_VM_BRIDGE.md](docs/DROID_VM_BRIDGE.md).
+- A Debian VM (`droid`) couldn't see the USB, so backup was copied via `/mnt/shared` (virtiofs) to Android, then to USB. See [docs/DROID_VM_BRIDGE.md)
+- Why files don't cross environments: [docs/PIXEL_TERMINAL_ACCESS.md](docs/PIXEL_TERMINAL_ACCESS.md)](docs/DROID_VM_BRIDGE.md).
 
 ## Common problems
 

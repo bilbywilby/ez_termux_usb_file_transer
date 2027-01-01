@@ -7,6 +7,10 @@ Use this if you just want to back up files from Termux/Android to a USB flash dr
 - Unlock your phone.
 - If Android asks for permission, allow it.
 
+**If you use Termux:** run `termux-setup-storage` once and accept the Android permission prompt (this lets Termux see shared storage).
+
+**If you use the Pixel/Linux VM terminal (Droid):** the USB may not appear inside the VM. That's normal — see `docs/PIXEL_TERMINAL_ACCESS.md`.
+
 ## 2) Open Termux / your shell and go to this repo
 
 ```sh

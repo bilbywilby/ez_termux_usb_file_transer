@@ -87,11 +87,16 @@ find_usb_report() {
 
   if [ "$found" -eq 0 ]; then
     printf "\n  ${YELLOW}No USB/removable filesystem mount found.${NC}\n"
-    printf "  Checks:\n"
-    printf "    - Is the drive plugged in and unlocked?\n"
-    printf "    - Android: look for /mnt/media_rw/<UUID> in /proc/mounts\n"
-    printf "    - Termux: run termux-setup-storage and check ~/storage/external-1\n"
-    printf "    - proot/VM: USB may not be passed into this namespace (see docs/DROID_VM_BRIDGE.md)\n"
+    printf "  What this means: this environment cannot see a mounted USB drive.\n"
+    printf "  What to try:\n"
+    printf "    1. Plug in the USB drive and unlock your phone.\n"
+    printf "    2. Android: look for /mnt/media_rw/<UUID> in /proc/mounts.\n"
+    printf "    3. Termux: run termux-setup-storage and accept the permission prompt.\n"
+    printf "    4. VM/proot (Droid terminal): USB is often NOT passed through.\n"
+    printf "       Use /mnt/shared (shared storage) as a bridge, then copy to USB from Android.\n"
+    printf "       See docs/DROID_VM_BRIDGE.md and docs/PIXEL_TERMINAL_ACCESS.md\n"
+  else
+    printf "  ${BOLD}Next step:${NC} use the mount path above as --dest (example: /mnt/media_rw/A6A0-C17C).\n"
   fi
 }
 
@@ -112,6 +117,12 @@ doctor_report() {
 
   printf "\n  ${BOLD}Storage:${NC}\n"
   df -h "${HOME:-/}" /sdcard 2>/dev/null | awk 'NR==1 || NR>1 {print "    "$0}' || true
+  local avail_kb
+  avail_kb=$(df -Pk "${HOME:-/}" 2>/dev/null | awk 'NR==2 {print $4}')
+  if [ -n "${avail_kb:-}" ] && [ "$avail_kb" -lt 1048576 ]; then
+    printf "    ${YELLOW}!${NC} Low free space on home filesystem. Backups/copies may fail with 'No space left on device'.\n"
+    printf "    ${DIM}Hint: clear temp/cache first: find "${TMPDIR:-/tmp}" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +${NC}\n"
+  fi
 
   local usb
   usb="$(detect_first_usb || true)"
