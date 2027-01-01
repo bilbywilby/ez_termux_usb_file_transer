@@ -104,6 +104,7 @@ parse_args() {
       --scan) MODE="scan"; shift ;;
       --find-usb) MODE="find-usb"; shift ;;
       --doctor) MODE="doctor"; shift ;;
+      --wizard) MODE="wizard"; shift ;;
       --verify) MODE="verify"; VERIFY_FILE="${2:-}"; shift 2 ;;
       --src) MODE="non-interactive"; SOURCE="${2:-}"; shift 2 ;;
       --dest)
@@ -167,7 +168,7 @@ menu_main() {
   printf "  │ ${CYAN}6${NC}  Copy folder               ${DIM}(small/medium; exFAT-safe)${NC}   │\n"
   printf "  │ ${CYAN}7${NC}  Backup as tar.gz          ${DIM}(recommended for large/full)${NC}  │\n"
   printf "  │ ${CYAN}8${NC}  Verify .sha256 file       ${DIM}(confirm backup integrity)${NC}    │\n"
-  printf "  │ ${CYAN}9${NC}  View log                  ${DIM}(recent transfer actions)${NC}     │\n"
+  printf "  │ ${CYAN}9${NC}  Run full-system backup wizard${NC}          │\n"
   printf "  │ ${CYAN}0${NC}  Quit                                                    │\n"
   printf "  └──────────────────────────────────────────────────────────────┘\n\n"
   status_line
@@ -182,7 +183,8 @@ menu_main() {
     6) menu_transfer false false ;;
     7) menu_transfer_tar ;;
     8) menu_verify ;;
-    9) view_log ;;
+    9) wizard_full_backup ;;
+    10) view_log ;;
     0) printf "\n  ${GREEN}Bye.${NC}\n"; log "INFO" "Session ended."; exit 0 ;;
     *) warn "Invalid option. Hint: enter a number from the menu (e.g. 2)."; pause ;;
   esac
@@ -346,6 +348,91 @@ run_non_interactive() {
   perform_transfer "$SOURCE" "$DEST" "$DELETE_FLAG" "$TAR_FLAG" "$SPLIT_SIZE" "$DRY_RUN" "$YES_FLAG"
 }
 
+wizard_full_backup() {
+  clear
+  header
+  echo ""
+  echo "========================================="
+  echo "  Full-System Backup Wizard"
+  echo "========================================="
+  echo ""
+  echo "This wizard will guide you through a complete"
+  echo "backup of your most important files to USB."
+  echo ""
+  echo "Step 1: Detect USB drive"
+  echo "  Running: bash ./scripts/find_usb.sh"
+  echo ""
+  read -r -p "Press Enter to continue or 'q' to quit: " cont
+  if [ "$cont" = "q" ]; then
+    echo "Aborted."
+    pause
+    return
+  fi
+  bash ./scripts/find_usb.sh
+  echo ""
+  echo "Step 2: Check health and space"
+  echo "  Running: bash ./ez_usb_transfer.sh --doctor"
+  echo ""
+  read -r -p "Press Enter to continue or 'q' to quit: " cont
+  if [ "$cont" = "q" ]; then
+    echo "Aborted."
+    pause
+    return
+  fi
+  bash ./ez_usb_transfer.sh --doctor
+  echo ""
+  echo "Step 3: Select source directory"
+  echo "  Default: $HOME (your home directory)"
+  echo "  Or enter a specific directory path:"
+  read -r -p "Source [$HOME]: " source_choice
+  if [ -z "$source_choice" ]; then
+    source_choice="$HOME"
+  fi
+  if [ ! -d "$source_choice" ]; then
+    echo "Error: '$source_choice' is not a directory."
+    pause
+    return
+  fi
+  echo ""
+  echo "Step 4: Select backup mode"
+  echo "  1) Tar.gz archive (recommended, split into 4G parts)"
+  echo "  2) Folder copy (faster for small dirs, exFAT-friendly)"
+  read -r -p "Backup mode [1]: " mode_choice
+  if [ -z "$mode_choice" ] || [ "$mode_choice" = "1" ]; then
+    backup_mode="tar"
+    split_size="4096m"
+  else
+    backup_mode="copy"
+    split_size=""
+  fi
+  echo ""
+  echo "Step 5: Confirm backup plan"
+  echo "  Source: $source_choice"
+  echo "  Backup mode: $backup_mode"
+  if [ "$backup_mode" = "tar" ]; then
+    echo "  Split size: $split_size"
+  fi
+  echo "  Destination will be auto-detected USB drive"
+  read -r -p "Proceed with this plan? (y/N): " confirm
+  if [ "$confirm" != "y" ] && [ "$confirm" != "Y" ]; then
+    echo "Aborted."
+    pause
+    return
+  fi
+  echo ""
+  echo "Starting backup..."
+  if [ "$backup_mode" = "tar" ]; then
+    bash ./ez_usb_transfer.sh --src "$source_choice" --dest auto --tar --split "$split_size"
+  else
+    bash ./ez_usb_transfer.sh --src "$source_choice" --dest auto
+  fi
+  echo ""
+  echo "Backup complete!"
+  echo "  Verify with: bash ./ez_usb_transfer.sh --verify <file>.sha256"
+  echo ""
+  next_step "Check the backup is accessible on the USB drive."
+  pause
+}
 main() {
   parse_args "$@"
   case "$MODE" in
