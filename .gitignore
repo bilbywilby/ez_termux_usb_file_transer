@@ -1,0 +1,19 @@
+# OS/editor junk
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*.tmp
+*.log
+*.log.*
+
+# Local staging/backups
+usb_transfer/
+*.tar.gz
+*.tar.gz.part-*
+*.sha256
+*.tgz
+
+# Python
+__pycache__/
+*.pyc

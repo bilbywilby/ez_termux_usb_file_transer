@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# detect.sh — USB/storage detection (Termux + Android + VM edge cases)
+
+# Detect USB/removable drives from /proc/mounts.
+# Prints mount points, one per line.
+detect_usb_drives() {
+  local mounts=""
+  # Primary Android USB OTG mount
+  mounts=$(awk '($2 ~ "^/mnt/media_rw/[A-Za-z0-9_-]+$") && ($3 ~ /vfat|exfat|ntfs|fuseblk|sdfat/) {print $2}' /proc/mounts 2>/dev/null | sort -u)
+  # Some devices expose under /storage/<UUID>
+  if [ -z "$mounts" ]; then
+    mounts=$(awk '($2 ~ "^/storage/[A-Za-z0-9_-]+$") && ($2 !~ /emulated|self/) && ($3 ~ /vfat|exfat|ntfs|fuseblk|sdfat/) {print $2}' /proc/mounts 2>/dev/null | sort -u)
+  fi
+  # Termux symlink (if present)
+  if [ -d "$HOME/storage/external-1" ]; then
+    local ext1
+    ext1=$(readlink -f "$HOME/storage/external-1" 2>/dev/null || echo "$HOME/storage/external-1")
+    if [ -n "$mounts" ]; then
+      mounts=$(printf "%s\n%s\n" "$mounts" "$ext1")
+    else
+      mounts="$ext1"
+    fi
+  fi
+  # De-dup
+  printf "%s\n" "$mounts" | awk 'NF && !seen[$0]++'
+}
+
+detect_first_usb() {
+  detect_usb_drives | head -n 1
+}
+
+get_fs_type() {
+  local mount="$1"
+  awk -v m="$mount" '$2==m {print $3; exit}' /proc/mounts 2>/dev/null || echo "unknown"
+}
+
+is_writable() {
+  local path="$1"
+  [ -d "$path" ] && [ -w "$path" ]
+}
+
+list_termux_dirs() {
+  local dirs=("$HOME" "$HOME/storage" "$HOME/storage/shared" "$HOME/storage/downloads" "$HOME/projects")
+  local d
+  for d in "${dirs[@]}"; do
+    if [ -d "$d" ]; then
+      printf "%s\t%s\n" "$d" "$(du -sh "$d" 2>/dev/null | cut -f1)"
+    fi
+  done
+}
+
+# Detailed USB report (useful when interactive detection fails)
+find_usb_report() {
+  printf "  ${BOLD}USB/removable mounts (from /proc/mounts)${NC}\n\n"
+  local found=0
+  while read -r src tgt fstype opts _rest; do
+    case "$fstype" in vfat|exfat|ntfs|ntfs3|fuseblk|sdfat) ;; *) continue ;; esac
+    case "$tgt" in
+      /mnt/media_rw/*|/storage/*|/media/*) ;;
+      *) continue ;;
+    esac
+    found=1
+    printf "  ${GREEN}MOUNT${NC}: %s\n" "$tgt"
+    printf "    source: %s\n" "$src"
+    printf "    type:   %s\n" "$fstype"
+    printf "    opts:   %s\n" "$opts"
+    if [ -d "$tgt" ]; then
+      local r=yes w=no
+      [ -r "$tgt" ] && r=yes || r=no
+      [ -w "$tgt" ] && w=yes || w=no
+      printf "    access: readable=%s writable=%s\n" "$r" "$w"
+      local dfline
+      dfline=$(df -h "$tgt" 2>/dev/null | awk 'NR==2 {print $2" total, "$3" used, "$4" free ("$5")"}')
+      [ -n "$dfline" ] && printf "    space:  %s\n" "$dfline"
+      printf "    top-level:\n"
+      ls -la "$tgt" 2>&1 | head -n 8 | sed 's/^/      /'
+    fi
+    printf "\n"
+  done < /proc/mounts
+
+  printf "  ${BOLD}Candidate dirs${NC}\n"
+  local cand
+  for cand in /mnt/media_rw/* /storage/* "$HOME"/storage/external-*; do
+    [ -e "$cand" ] || continue
+    printf "  - %s\n" "$cand"
+  done
+
+  if [ "$found" -eq 0 ]; then
+    printf "\n  ${YELLOW}No USB/removable filesystem mount found.${NC}\n"
+    printf "  Checks:\n"
+    printf "    - Is the drive plugged in and unlocked?\n"
+    printf "    - Android: look for /mnt/media_rw/<UUID> in /proc/mounts\n"
+    printf "    - Termux: run termux-setup-storage and check ~/storage/external-1\n"
+    printf "    - proot/VM: USB may not be passed into this namespace (see docs/DROID_VM_BRIDGE.md)\n"
+  fi
+}
