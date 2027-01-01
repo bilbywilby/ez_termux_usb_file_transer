@@ -15,7 +15,10 @@ jobs:
         run: |
           bash -n ez_usb_transfer.sh
           bash -n lib/utils.sh lib/detect.sh lib/transfer.sh
-          bash -n scripts/setup.sh scripts/find_usb.sh scripts/backup_tar.sh scripts/droid_diag.sh scripts/cleanup.sh
+          bash -n scripts/setup.sh scripts/find_usb.sh scripts/backup_tar.sh scripts/droid_diag.sh scripts/cleanup.sh scripts/shizuku_check.sh
+          bash -n tests/smoke.sh
       - name: ShellCheck
         run: |
-          shellcheck -x ez_usb_transfer.sh lib/utils.sh lib/detect.sh lib/transfer.sh scripts/setup.sh scripts/find_usb.sh scripts/backup_tar.sh scripts/droid_diag.sh scripts/cleanup.sh
+          shellcheck -x ez_usb_transfer.sh lib/utils.sh lib/detect.sh lib/transfer.sh scripts/setup.sh scripts/find_usb.sh scripts/backup_tar.sh scripts/droid_diag.sh scripts/cleanup.sh scripts/shizuku_check.sh tests/smoke.sh
+      - name: Smoke test
+        run: bash tests/smoke.sh

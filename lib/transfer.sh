@@ -209,20 +209,29 @@ _transfer_tar() {
   if [ -f "${out}.sha256" ]; then
     info "Auto-verifying checksum..."
     if verify_sha256_file "${out}.sha256"; then
-      success "Auto-verify passed."
+      success "Checksum verify passed."
+      info "Archive read test..."
+      if [ -n "$split_size" ]; then
+        if cat "${out}.part-"* | gzip -dc | tar -tf - >/dev/null 2>&1; then
+          success "Archive read test passed (TAR_OK)."
+        else
+          error "Archive read test FAILED. Do not delete originals."
+          return 1
+        fi
+      else
+        if tar -tzf "$out" >/dev/null 2>&1; then
+          success "Archive read test passed (TAR_OK)."
+        else
+          error "Archive read test FAILED. Do not delete originals."
+          return 1
+        fi
+      fi
     else
       error "Auto-verify FAILED. Do not delete originals."
       return 1
     fi
   else
     warn "No checksum file to auto-verify."
-  fi
-
-  printf "\n  ${BOLD}Archive read test (optional):${NC}\n"
-  if [ -n "$split_size" ]; then
-    printf "    cat '%s.part-'* | gzip -dc | tar -tf - >/dev/null && echo TAR_OK\n" "$(basename "$out")"
-  else
-    printf "    tar -tzf '%s' >/dev/null && echo TAR_OK\n" "$(basename "$out")"
   fi
 }
 
