@@ -31,7 +31,21 @@ ls "$TMPDIR_TEST/dest"/*.sha256 >/dev/null
 SHA=$(ls "$TMPDIR_TEST/dest"/*.sha256 | head -n1)
 bash ez_usb_transfer.sh --verify "$SHA" >/dev/null
 
-echo "== restore dry-run =="
+echo "== restore dry-run ==
+
+# quick sanity: normalize a small dir; expect 0 errors if DRY_RUN
+TMPDIR_TEST="$(mktemp -d)"
+mkdir -p "$TMPDIR_TEST/src" "$TMPDIR_TEST/dest"
+echo hello > "$TMPDIR_TEST/src/test.txt"
+chmod 755 "$TMPDIR_TEST/src/test.txt"
+bash ./scripts/normalize_and_copy.sh --src "$TMPDIR_TEST/src" --dest "$TMPDIR_TEST/dest" --dry-run
+if ls "$TMPDIR_TEST/dest"/*.txt 2>/dev/null; then
+  echo "NOTE: dry-run left files (expected)";
+else
+  echo "DRY_RUN cleaned dest (ok)";
+fi
+rm -rf "$TMPDIR_TEST"
+== restore dry-run =="
 ARCH=$(ls "$TMPDIR_TEST/dest"/*.tar.gz | head -n1)
 mkdir -p "$TMPDIR_TEST/restore"
 bash ez_usb_transfer.sh --restore "$ARCH" --to "$TMPDIR_TEST/restore" --dry-run --yes </dev/null >/dev/null

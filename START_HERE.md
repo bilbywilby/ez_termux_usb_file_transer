@@ -22,6 +22,9 @@ chmod +x ez_usb_transfer.sh scripts/*.sh
 
 ```sh
 bash ./scripts/find_usb.sh
+
+# Optional: normalize + copy raw content (strips perms/xattr)
+bash ./scripts/normalize_and_copy.sh --src "$HOME/projects" --dest /mnt/media_rw/<UUID> [--dry-run]
 # or
 bash ./ez_usb_transfer.sh --find-usb
 ```
