@@ -13,6 +13,8 @@ usb_transfer/
 *.tar.gz.part-*
 *.sha256
 *.tgz
+manifest.csv
+
 
 # Python
 __pycache__/

@@ -65,7 +65,7 @@ perform_transfer() {
 
   mkdir -p "$dest" || { error "Could not create destination: $dest"; return 1; }
   # Initialize manifest for this transfer
-  MANIFEST_FILE="${MANIFEST_FILE:-manifest.csv}"
+  MANIFEST_FILE="${MANIFEST_FILE:-$HOME/.ez_usb_transfer_manifest.csv}"
   if [ ! -f "$MANIFEST_FILE" ]; then
     echo "file_path,status,error_message,src_hash,dest_hash" > "$MANIFEST_FILE"
   fi

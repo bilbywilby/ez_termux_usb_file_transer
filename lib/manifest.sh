@@ -7,7 +7,7 @@
 #   status values: PENDING, COPYING, VERIFIED, FAILED
 # ----------------------------------------------------------------------
 
-MANIFEST_FILE="${MANIFEST_FILE:-manifest.csv}"
+MANIFEST_FILE="${MANIFEST_FILE:-$HOME/.ez_usb_transfer_manifest.csv}"
 
 # Initialise an empty manifest (overwrites any existing one)
 manifest_init() {
