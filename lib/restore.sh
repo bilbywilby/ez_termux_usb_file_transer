@@ -56,7 +56,7 @@ _ez_restore_cleanup() {
   exec 3<&- 2>/dev/null || true
   _ez_scrub_file "${EZ_STAGED_ENC:-}"
   _ez_scrub_file "${EZ_STAGED_TAR:-}"
-  rm -f -- "${EZ_STATUS_PREFIX:-}.pv" "${EZ_STATUS_PREFIX:-}.ssl" 2>/dev/null || true
+  rm -f -- "${EZ_STATUS_PREFIX:-}" "${EZ_STATUS_PREFIX:-}.pv" "${EZ_STATUS_PREFIX:-}.ssl" 2>/dev/null || true
 
   if command -v _ez_cleanup_passphrase >/dev/null 2>&1; then
     _ez_cleanup_passphrase
@@ -64,8 +64,30 @@ _ez_restore_cleanup() {
 }
 
 # ---------------------------------------------------------------------------
-# Manifest verification (POSIX-safe: no ANSI-C quoting, CRLF-tolerant → strict reject)
+# Manifest verification (POSIX-safe: strict format, no CRLF, no traversal)
 # ---------------------------------------------------------------------------
+_ez_manifest_canonical_target() {
+  # Canonicalize a manifest target name for duplicate detection.
+  # Accepts a single leading "./" (common sha256sum form) and collapses it.
+  # Rejects empty, absolute, traversal, backslash, and embedded control chars.
+  t="$1"
+  case "$t" in
+    ''|*'\\'* ) return 1 ;;
+  esac
+  # Disallow leading/trailing whitespace in the target token
+  case "$t" in
+    ' '*|*"	"*) return 1 ;;
+  esac
+  # Strip a single leading ./ for canonical comparison (sha256sum emits this sometimes)
+  case "$t" in
+    ./*) t="${t#./}" ;;
+  esac
+  case "$t" in
+    ''|/*|../*|*/../*|../*|*/..|..) return 1 ;;
+  esac
+  printf '%s\n' "$t"
+}
+
 _ez_verify_manifest_file() {
   bundle_dir="$1"
   manifest_path="${bundle_dir}/MANIFEST.sha256"
@@ -89,28 +111,127 @@ _ez_verify_manifest_file() {
   fi
 
   sanitized_manifest="$(mktemp "${scratch_dir}/ez_manifest.XXXXXX")"
-  cat -- "$manifest_path" > "$sanitized_manifest"
+  seen_targets="$(mktemp "${scratch_dir}/ez_manifest_seen.XXXXXX")"
+  : > "$seen_targets"
 
-  while IFS= read -r line; do
+  # Strict line format: <64 lowercase hex><two spaces><target>
+  # Also reject leading/trailing spaces on the line.
+  while IFS= read -r line || [ -n "$line" ]; do
     [ -n "$line" ] || continue
+    # Reject leading or trailing whitespace
     case "$line" in
-      *../*|*/../*|*" /"*|*"\\"* )
-        rm -f -- "$sanitized_manifest"
-        printf 'error: unsafe path in MANIFEST.sha256: %s\n' "$line" >&2
+      ' '*|*"	"*|*' '|*"	")
+        rm -f -- "$sanitized_manifest" "$seen_targets"
+        printf 'error: malformed manifest line (leading/trailing whitespace): %s\n' "$line" >&2
         return 1
         ;;
     esac
-  done < "$sanitized_manifest"
-  rm -f -- "$sanitized_manifest"
+
+    # Must be: 64 lowercase hex + two spaces + target
+    hash_part=""
+    target_part=""
+    # Extract hash (first 64 chars) and verify separator + target
+    hash_part=$(printf '%s\n' "$line" | LC_ALL=C sed -n 's/^\([0-9a-f]\{64\}\)  \(.*\)$/\1/p')
+    target_part=$(printf '%s\n' "$line" | LC_ALL=C sed -n 's/^\([0-9a-f]\{64\}\)  \(.*\)$/\2/p')
+    if [ -z "$hash_part" ] || [ -z "$target_part" ]; then
+      rm -f -- "$sanitized_manifest" "$seen_targets"
+      printf 'error: malformed manifest line (expected "<64-lowercase-hex>  <name>"): %s\n' "$line" >&2
+      return 1
+    fi
+
+    canon_target="$(_ez_manifest_canonical_target "$target_part")" || {
+      rm -f -- "$sanitized_manifest" "$seen_targets"
+      printf 'error: unsafe path in MANIFEST.sha256: %s\n' "$line" >&2
+      return 1
+    }
+
+    # Reject duplicate targets (after canonicalization, so foo and ./foo collide)
+    if grep -Fqx -- "$canon_target" "$seen_targets" 2>/dev/null; then
+      rm -f -- "$sanitized_manifest" "$seen_targets"
+      printf 'error: duplicate target in MANIFEST.sha256: %s\n' "$target_part" >&2
+      return 1
+    fi
+    printf '%s\n' "$canon_target" >> "$seen_targets"
+
+    # Write normalized line with canonicalized target for verifier
+    printf '%s  %s\n' "$hash_part" "$canon_target" >> "$sanitized_manifest"
+  done < "$manifest_path"
+
+  # Ensure manifest was not empty
+  if [ ! -s "$sanitized_manifest" ]; then
+    rm -f -- "$sanitized_manifest" "$seen_targets"
+    printf 'error: empty MANIFEST.sha256: %s\n' "$manifest_path" >&2
+    return 1
+  fi
 
   if command -v sha256sum >/dev/null 2>&1; then
-    (cd -- "$bundle_dir" && LC_ALL=C sha256sum -c --strict -- MANIFEST.sha256)
+    (cd -- "$bundle_dir" && LC_ALL=C sha256sum -c --strict -- "$sanitized_manifest")
+    rc=$?
   elif command -v shasum >/dev/null 2>&1; then
-    (cd -- "$bundle_dir" && LC_ALL=C shasum -a 256 -c -- MANIFEST.sha256)
+    (cd -- "$bundle_dir" && LC_ALL=C shasum -a 256 -c -- "$sanitized_manifest")
+    rc=$?
   else
+    rm -f -- "$sanitized_manifest" "$seen_targets"
     printf 'error: no SHA-256 verifier available\n' >&2
     return 1
   fi
+
+  rm -f -- "$sanitized_manifest" "$seen_targets"
+  return "$rc"
+}
+
+# ---------------------------------------------------------------------------
+# Tar entry safety validation (shared policy)
+# ---------------------------------------------------------------------------
+_ez_tar_entries_are_safe() {
+  tar_path="$1"
+  listing_file="${2:-}"
+
+  [ -f "$tar_path" ] && [ ! -L "$tar_path" ] || {
+    printf 'error: tar payload missing or symlinked: %s\n' "$tar_path" >&2
+    return 1
+  }
+
+  # List entries; fail if tar cannot list.
+  if [ -n "$listing_file" ]; then
+    tar -tf "$tar_path" > "$listing_file" || {
+      printf 'error: unable to list tar entries: %s\n' "$tar_path" >&2
+      return 1
+    }
+    entries_src="$listing_file"
+  else
+    entries_src="$(mktemp "${TMPDIR:-/tmp}/ez_tarlist.XXXXXX")"
+    tar -tf "$tar_path" > "$entries_src" || {
+      rm -f -- "$entries_src"
+      printf 'error: unable to list tar entries: %s\n' "$tar_path" >&2
+      return 1
+    }
+  fi
+
+  while IFS= read -r entry || [ -n "$entry" ]; do
+    [ -n "$entry" ] || continue
+    # Normalize leading ./ for checks but do not allow path escapes
+    clean="$entry"
+    case "$clean" in
+      /*|*'/../'*|../*|*/..|..|*'\'*)
+        printf 'error: unsafe tar entry rejected: %s\n' "$entry" >&2
+        [ -z "$listing_file" ] && rm -f -- "$entries_src"
+        return 1
+        ;;
+    esac
+    # Reject entries whose cleaned form resolves to parent traversal
+    # (also catches foo/../../bar)
+    case "/$clean/" in
+      */../*|*/..)
+        printf 'error: unsafe tar entry rejected: %s\n' "$entry" >&2
+        [ -z "$listing_file" ] && rm -f -- "$entries_src"
+        return 1
+        ;;
+    esac
+  done < "$entries_src"
+
+  [ -z "$listing_file" ] && rm -f -- "$entries_src"
+  return 0
 }
 
 # ---------------------------------------------------------------------------
@@ -175,7 +296,10 @@ restore_encrypted_bundle() {
 
   # 5. Pre-audit tar entries before materializing files in restore_dir
   listing_file="${scratch_dir}/ez_list.$$"
-  _ez_tar_entries_are_safe "$EZ_STAGED_TAR" "$listing_file"
+  if ! _ez_tar_entries_are_safe "$EZ_STAGED_TAR" "$listing_file"; then
+    rm -f -- "$listing_file"
+    return 1
+  fi
   rm -f -- "$listing_file"
 
   # 6. Extract — safe because entries have already been validated

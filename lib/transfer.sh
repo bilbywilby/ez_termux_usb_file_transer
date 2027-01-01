@@ -64,21 +64,24 @@ perform_transfer() {
   fi
 
   mkdir -p "$dest" || { error "Could not create destination: $dest"; return 1; }
-  # Initialize manifest for this transfer
+  # Initialize per-transfer manifest
   MANIFEST_FILE="${MANIFEST_FILE:-$HOME/.ez_usb_transfer_manifest.csv}"
-  if [ ! -f "$MANIFEST_FILE" ]; then
-    echo "file_path,status,error_message,src_hash,dest_hash" > "$MANIFEST_FILE"
-  fi
-
-  # Add source to manifest
-  manifest_add "$src"
-
+  manifest_init
   log "INFO" "Transfer start src=$src dest=$dest tar=$tar_flag split=$split_size delete=$delete_flag"
 
+  local transfer_rc=0
   if [ "$tar_flag" = true ]; then
-    _transfer_tar "$src" "$dest" "$split_size" || return 1
+    _transfer_tar "$src" "$dest" "$split_size" || transfer_rc=$?
   else
-    _transfer_copy "$src" "$dest" || return 1
+    _transfer_copy "$src" "$dest" || transfer_rc=$?
+  fi
+
+  if [ "$transfer_rc" -ne 0 ]; then
+    manifest_add "$src"
+    manifest_update "$src" "FAILED" "Transfer failed (rc=$transfer_rc)" "" ""
+    log "ERROR" "Transfer failed rc=$transfer_rc"
+    pause
+    return "$transfer_rc"
   fi
 
   if [ "$delete_flag" = true ]; then
@@ -98,26 +101,13 @@ perform_transfer() {
 
   success "Done."
   log "INFO" "Transfer completed"
-
-  # Verify and update manifest - check overall transfer integrity
-  src_count=$(find "$src" -type f 2>/dev/null | wc -l | tr -d ' ')
-  dest_count=$(find "$dest" -type f 2>/dev/null | wc -l | tr -d ' ')
-
-  if [ "$dest_count" -ge "$src_count" ]; then
-    manifest_update "$src" "VERIFIED" "" "$src_count files" "$dest_count files"
-    log "INFO" "Manifest updated: $src -> VERIFIED ($dest_count/$src_count files)"
-  else
-    manifest_update "$src" "FAILED" "File count mismatch: src=$src_count dest=$dest_count" "$src_count files" "$dest_count files"
-    log "ERROR" "Manifest updated: $src -> FAILED ($dest_count/$src_count files)"
-  fi
-
   next_step "Verify the backup before deleting originals: sha256sum -c <backup>.sha256"
   pause
 }
 
 _transfer_copy() {
   local src="$1" dest="$2"
-  local dest_dir
+  local dest_dir base
   base=$(basename "$src")
   dest_dir="$dest"
   mkdir -p "$dest_dir"
@@ -140,39 +130,61 @@ _transfer_copy() {
     rm -f "/tmp/ez_usb_cp_err.$$"
   fi
 
-  local src_count dest_count
+  local src_count dest_count failed_count
   src_count=$(find "$src" -type f 2>/dev/null | wc -l | tr -d ' ')
   dest_count=$(find "$dest_dir" -type f 2>/dev/null | wc -l | tr -d ' ')
   printf "\n  Source files: %s\n  Dest files:   %s\n" "$src_count" "$dest_count"
-  if [ "$dest_count" -lt "$src_count" ]; then
-    warn "Destination has fewer files. Check errors above (exFAT name/permission issues are common)."
-    log "WARN" "File count mismatch src=$src_count dest=$dest_count"
-    next_step "If names contain : or quotes, use --tar backup instead (preserves names inside archive)."
-  else
-    success "File count looks good."
-  fi
 
-  # Post-transfer integrity validation
-  if [ "$dest_count" -ge "$src_count" ] && [ -f "$MANIFEST_FILE" ]; then
-    # Verify at least one file's hash for quick integrity check
-    local verify_file=$(ls "$dest_dir" | head -1)
-    local src_hash=$(sha256sum "$src"/"$verify_file" 2>/dev/null | cut -d" " -f1) || true
-    local dest_hash=$(sha256sum "$dest_dir"/"$verify_file" 2>/dev/null | cut -d" " -f1) || true
-    if [ -n "$dest_hash" ] && [ "$dest_hash" = "$src_hash" ]; then
-      manifest_update "$verify_file" "VERIFIED" "" "$src_hash" "$dest_hash"
-      log "INFO" "Post-transfer integrity verified: $verify_file hashes match"
-    else
-      manifest_update "$verify_file" "FAILED" "Post-transfer hash mismatch" "$src_hash" "$dest_hash"
-      log "WARN" "Post-transfer integrity check inconclusive (may be first file mismatch)"
+  # Per-file manifest status updates (unified)
+  failed_count=0
+  while IFS= read -r -d '' src_file; do
+    local rel dest_file src_hash dest_hash
+    rel="${src_file#"$src"/}"
+    dest_file="$dest_dir/$rel"
+    manifest_add "$rel"
+
+    if [ ! -f "$dest_file" ]; then
+      manifest_update "$rel" "FAILED" "Missing at destination" "" ""
+      failed_count=$((failed_count + 1))
+      continue
     fi
+
+    src_hash=""
+    dest_hash=""
+    if command -v sha256sum >/dev/null 2>&1; then
+      src_hash=$(sha256sum -- "$src_file" 2>/dev/null | awk '{print $1}') || src_hash=""
+      dest_hash=$(sha256sum -- "$dest_file" 2>/dev/null | awk '{print $1}') || dest_hash=""
+    fi
+
+    if [ -n "$src_hash" ] && [ -n "$dest_hash" ]; then
+      if [ "$src_hash" = "$dest_hash" ]; then
+        manifest_update "$rel" "VERIFIED" "" "$src_hash" "$dest_hash"
+      else
+        manifest_update "$rel" "FAILED" "Hash mismatch" "$src_hash" "$dest_hash"
+        failed_count=$((failed_count + 1))
+      fi
+    else
+      # Fallback: size comparison when hash unavailable
+      local ssz dsz
+      ssz=$(wc -c < "$src_file" 2>/dev/null | tr -d ' ') || ssz=""
+      dsz=$(wc -c < "$dest_file" 2>/dev/null | tr -d ' ') || dsz=""
+      if [ -n "$ssz" ] && [ "$ssz" = "$dsz" ]; then
+        manifest_update "$rel" "VERIFIED" "size-match (no sha256sum)" "$ssz" "$dsz"
+      else
+        manifest_update "$rel" "FAILED" "Size mismatch or unreadable" "${ssz:-}" "${dsz:-}"
+        failed_count=$((failed_count + 1))
+      fi
+    fi
+  done < <(find "$src" -type f -print0 2>/dev/null)
+
+  if [ "$dest_count" -lt "$src_count" ] || [ "$failed_count" -gt 0 ]; then
+    warn "Transfer had issues (missing/mismatch: $failed_count, src=$src_count dest=$dest_count)."
+    log "WARN" "Copy issues failed=$failed_count src=$src_count dest=$dest_count"
+    next_step "If names contain : or quotes, use --tar backup instead (preserves names inside archive)."
+    return 1
   fi
 
-  # Safe deletion with versioning (opt-in with --delete)
-  if [ "$delete_flag" = "true" ]; then
-    log "INFO" "Initiating versioned deletion of source (retain last $retain versions)"
-    versioned_delete "$src" "$dest_dir" "$retain"
-    log "INFO" "Versioned deletion complete. Source files retained per policy."
-  fi
+  success "File count and per-file checks look good."
 }
 
 _copy_without_metadata() {
@@ -250,6 +262,11 @@ _transfer_tar() {
   fi
 
   # Auto-verify when checksum exists
+  local archive_label
+  archive_label="$(basename "$out")"
+  manifest_add "$archive_label"
+  manifest_update "$archive_label" "COPYING" "" "" ""
+
   if [ -f "${out}.sha256" ]; then
     info "Auto-verifying checksum..."
     if verify_sha256_file "${out}.sha256"; then
@@ -258,24 +275,31 @@ _transfer_tar() {
       if [ -n "$split_size" ]; then
         if cat "${out}.part-"* | gzip -dc | tar -tf - >/dev/null 2>&1; then
           success "Archive read test passed (TAR_OK)."
+          manifest_update "$archive_label" "VERIFIED" "" "" "${out}.sha256"
         else
           error "Archive read test FAILED. Do not delete originals."
+          manifest_update "$archive_label" "FAILED" "Archive read test failed" "" "${out}.sha256"
           return 1
         fi
       else
         if tar -tzf "$out" >/dev/null 2>&1; then
           success "Archive read test passed (TAR_OK)."
+          manifest_update "$archive_label" "VERIFIED" "" "" "${out}.sha256"
         else
           error "Archive read test FAILED. Do not delete originals."
+          manifest_update "$archive_label" "FAILED" "Archive read test failed" "" "${out}.sha256"
           return 1
         fi
       fi
     else
       error "Auto-verify FAILED. Do not delete originals."
+      manifest_update "$archive_label" "FAILED" "Checksum verify failed" "" "${out}.sha256"
       return 1
     fi
   else
     warn "No checksum file to auto-verify."
+    manifest_update "$archive_label" "FAILED" "No checksum file created (sha256sum missing?)" "" ""
+    return 1
   fi
 }
 
@@ -313,6 +337,57 @@ verify_sha256_file() {
     next_step "Re-copy the backup and verify again."
   fi
   return $rc
+}
+
+# ============================================================
+# Archive entry safety validation (aligned with lib/restore.sh)
+# ============================================================
+_ez_validate_tar_listing() {
+  # Reads tar -t listing from stdin; rejects unsafe entries.
+  local entry clean
+  while IFS= read -r entry || [ -n "$entry" ]; do
+    [ -n "$entry" ] || continue
+    clean="$entry"
+    case "$clean" in
+      /*|*'/../'*|../*|*/..|..|*'\'*)
+        printf 'error: unsafe tar entry rejected: %s\n' "$entry" >&2
+        return 1
+        ;;
+    esac
+    case "/$clean/" in
+      */../*|*/..)
+        printf 'error: unsafe tar entry rejected: %s\n' "$entry" >&2
+        return 1
+        ;;
+    esac
+  done
+  return 0
+}
+
+_ez_tar_entries_are_safe_file() {
+  local archive="$1"
+  [ -f "$archive" ] || { printf 'error: archive not found: %s\n' "$archive" >&2; return 1; }
+  if [[ "$archive" == *.tar.gz || "$archive" == *.tgz ]]; then
+    tar -tzf "$archive" | _ez_validate_tar_listing
+  elif [[ "$archive" == *.tar ]]; then
+    tar -tf "$archive" | _ez_validate_tar_listing
+  else
+    # Try gzip first, then plain tar
+    if gzip -t "$archive" >/dev/null 2>&1; then
+      tar -tzf "$archive" | _ez_validate_tar_listing
+    else
+      tar -tf "$archive" | _ez_validate_tar_listing
+    fi
+  fi
+}
+
+_ez_tar_entries_are_safe_stream() {
+  # $@ are split parts (already expanded by caller)
+  if [ $# -lt 1 ]; then
+    printf 'error: no archive parts provided\n' >&2
+    return 1
+  fi
+  cat "$@" | gzip -dc | tar -tf - | _ez_validate_tar_listing
 }
 
 restore_backup() {
@@ -367,12 +442,29 @@ restore_backup() {
 
   mkdir -p "$dest" || { error "Cannot create destination: $dest"; return 1; }
 
+  # Pre-validate archive entries before extraction (aligned with lib/restore.sh)
   if ls "${base}.part-"* >/dev/null 2>&1; then
+    info "Validating split archive entries: ${base}.part-*"
+    if ! _ez_tar_entries_are_safe_stream "${base}.part-"*; then
+      error "Archive contains unsafe entries. Refusing to extract."
+      return 1
+    fi
     info "Restoring split archive: ${base}.part-*"
-    cat "${base}.part-"* | gzip -dc | tar -C "$dest" -xpf -
+    if ! cat "${base}.part-"* | gzip -dc | tar -C "$dest" -xpf -; then
+      error "Restore failed."
+      return 1
+    fi
   elif [ -f "$archive" ]; then
+    info "Validating archive entries: $archive"
+    if ! _ez_tar_entries_are_safe_file "$archive"; then
+      error "Archive contains unsafe entries. Refusing to extract."
+      return 1
+    fi
     info "Restoring archive: $archive"
-    tar -C "$dest" -xpf "$archive"
+    if ! tar -C "$dest" -xpf "$archive"; then
+      error "Restore failed."
+      return 1
+    fi
   else
     error "Archive not found: $archive"
     next_step "Check the path. For split backups pass any part or the base name."

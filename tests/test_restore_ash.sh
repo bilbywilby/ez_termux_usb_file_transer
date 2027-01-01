@@ -177,6 +177,9 @@ awk '
   { print }
 ' "$RESTORE_LIB" > "$ADAPTED_LIB"
 
+# Source adapted lib first, then override with stubs (lib may define run_pv_decrypt_stage etc.)
+. "$ADAPTED_LIB"
+
 # Provide stubbed passphrase + decrypt stages using fd 3 and staging files.
 prepare_passphrase_fd3() {
   EZ_PASSPHRASE_FILE="$(mktemp "${TMPDIR}/ez_pass.XXXXXX")"
@@ -208,8 +211,6 @@ run_pv_decrypt_stage() {
     kill -INT "$$"
   fi
 }
-
-. "$ADAPTED_LIB"
 
 restore_encrypted_bundle "${CASE_DIR}/bundle" "${CASE_DIR}/restore" "archive.tar.enc"
 EOF
@@ -318,15 +319,90 @@ else
   record_fail "happy-path restore" "unexpected failure: $(cat "$LOG6")"
 fi
 
+# Helper: run a case with a custom manifest payload (overrides write_manifest output)
+run_case_harness_custom_manifest() {
+  case_dir="$1"
+  tar_mode="$2"
+  manifest_payload="$3"
+  out_log="$4"
+
+  make_fixture_env "$case_dir"
+  raw_tar="${case_dir}/raw.tar"
+  build_tar_payload "$case_dir" "$raw_tar" "$tar_mode"
+  cp -- "$raw_tar" "${case_dir}/bundle/archive.tar.enc"
+  printf '%s' "$manifest_payload" > "${case_dir}/bundle/MANIFEST.sha256"
+
+  runner="${case_dir}/run_case.sh"
+  cat > "$runner" <<'EOF'
+set -eu
+umask 077
+
+RESTORE_LIB="$1"
+CASE_DIR="$2"
+FORCE_MID_TRAP="$3"
+
+export TMPDIR="${CASE_DIR}/tmp"
+export LC_ALL=C
+
+ADAPTED_LIB="${CASE_DIR}/tmp/restore_adapted.sh"
+awk '
+  /^set -eu$/ { next }
+  /^umask 077$/ { next }
+  /^trap .* EXIT/ { next }
+  { print }
+' "$RESTORE_LIB" > "$ADAPTED_LIB"
+
+. "$ADAPTED_LIB"
+
+# Override with stubs (lib may define run_pv_decrypt_stage etc.)
+prepare_passphrase_fd3() {
+  EZ_PASSPHRASE_FILE="$(mktemp "${TMPDIR}/ez_pass.XXXXXX")"
+  chmod 0600 -- "$EZ_PASSPHRASE_FILE"
+  printf 'test-secret\n' > "$EZ_PASSPHRASE_FILE"
+  exec 3< "$EZ_PASSPHRASE_FILE"
+}
+
+_ez_cleanup_passphrase() {
+  exec 3<&- 2>/dev/null || true
+  if [ -n "${EZ_PASSPHRASE_FILE:-}" ] && [ -e "$EZ_PASSPHRASE_FILE" ]; then
+    rm -f -- "$EZ_PASSPHRASE_FILE"
+  fi
+  EZ_PASSPHRASE_FILE=""
+}
+
+run_pv_decrypt_stage() {
+  staged_enc="$1"
+  staged_tar="$2"
+  _limit="$3"
+  _status_prefix="$4"
+  IFS= read -r _secret <&3 || true
+  cat -- "$staged_enc" > "$staged_tar"
+  if [ "$FORCE_MID_TRAP" -eq 1 ]; then
+    kill -INT "$$"
+  fi
+}
+restore_encrypted_bundle "${CASE_DIR}/bundle" "${CASE_DIR}/restore" "archive.tar.enc"
+EOF
+
+  set +e
+  # shellcheck disable=SC2086
+  ${SHELL_BIN} "$runner" "$RESTORE_LIB" "$case_dir" "0" >"$out_log" 2>&1
+  rc=$?
+  set -e
+  return "$rc"
+}
+
+# Need a reference hash from a valid safe bundle (case 6 gives us one)
+HEX_A="$(hash_file_sha256 "${SUITE_TMP}/case6_happy/bundle/archive.tar.enc")"
+HEX_UPPER="$(printf '%s' "$HEX_A" | tr 'a-f' 'A-F')"
+
 # ---------------------------------------------------------------------------
 # Case 7: Duplicate target filenames
 # ---------------------------------------------------------------------------
 C7="${SUITE_TMP}/case7_dup_target"
 LOG7="${SUITE_TMP}/case7.log"
-HEX_A="$(hash_file_sha256 "${SUITE_TMP}/case6_happy/bundle/archive.tar.enc")"
-HEX_UPPER="$(printf '%s' "$HEX_A" | tr 'a-f' 'A-F')"
 MANIFEST_DUP="$(printf '%s  archive.tar.enc\n%s  archive.tar.enc\n' "$HEX_A" "$HEX_A")"
-if run_case_harness "$C7" "safe" 0 0 0 "$LOG7"; then
+if run_case_harness_custom_manifest "$C7" "safe" "$MANIFEST_DUP" "$LOG7"; then
   record_fail "manifest duplicate target rejection" "expected non-zero exit, got 0"
 else
   if assert_scratch_clean "$C7" "manifest duplicate target rejection"; then
@@ -340,7 +416,7 @@ fi
 C8="${SUITE_TMP}/case8_upper_hex"
 LOG8="${SUITE_TMP}/case8.log"
 MANIFEST_UPPER="$(printf '%s  archive.tar.enc\n' "$HEX_UPPER")"
-if run_case_harness "$C8" "safe" 0 0 0 "$LOG8"; then
+if run_case_harness_custom_manifest "$C8" "safe" "$MANIFEST_UPPER" "$LOG8"; then
   record_fail "manifest uppercase digest rejection" "expected non-zero exit, got 0"
 else
   if assert_scratch_clean "$C8" "manifest uppercase digest rejection"; then
@@ -354,7 +430,7 @@ fi
 C9="${SUITE_TMP}/case9_leading_space"
 LOG9="${SUITE_TMP}/case9.log"
 MANIFEST_LEAD="$(printf ' %s  archive.tar.enc\n' "$HEX_A")"
-if run_case_harness "$C9" "safe" 0 0 0 "$LOG9"; then
+if run_case_harness_custom_manifest "$C9" "safe" "$MANIFEST_LEAD" "$LOG9"; then
   record_fail "manifest leading space rejection" "expected non-zero exit, got 0"
 else
   if assert_scratch_clean "$C9" "manifest leading space rejection"; then
@@ -368,7 +444,7 @@ fi
 C10="${SUITE_TMP}/case10_trailing_space"
 LOG10="${SUITE_TMP}/case10.log"
 MANIFEST_TRAIL="$(printf '%s  archive.tar.enc \n' "$HEX_A")"
-if run_case_harness "$C10" "safe" 0 0 0 "$LOG10"; then
+if run_case_harness_custom_manifest "$C10" "safe" "$MANIFEST_TRAIL" "$LOG10"; then
   record_fail "manifest trailing space rejection" "expected non-zero exit, got 0"
 else
   if assert_scratch_clean "$C10" "manifest trailing space rejection"; then
@@ -382,7 +458,7 @@ fi
 C11="${SUITE_TMP}/case11_dot_slash_collision"
 LOG11="${SUITE_TMP}/case11.log"
 MANIFEST_COLLISION="$(printf '%s  archive.tar.enc\n%s  ./archive.tar.enc\n' "$HEX_A" "$HEX_A")"
-if run_case_harness "$C11" "safe" 0 0 0 "$LOG11"; then
+if run_case_harness_custom_manifest "$C11" "safe" "$MANIFEST_COLLISION" "$LOG11"; then
   record_fail "manifest ./ collision rejection" "expected non-zero exit, got 0"
 else
   if assert_scratch_clean "$C11" "manifest ./ collision rejection"; then
@@ -395,10 +471,71 @@ fi
 # ---------------------------------------------------------------------------
 C12="${SUITE_TMP}/case12_lone_dot_slash"
 LOG12="${SUITE_TMP}/case12.log"
-MANIFEST_LONE_DOT_SLASH="$(printf '%s  ./archive.tar.enc\n' "$HEX_A")"
-if run_case_harness "$C12" "safe" 0 0 0 "$LOG12"; then
-  if assert_scratch_clean "$C12" "manifest lone ./ acceptance"; then
+# Build case first to compute hash of its own archive
+make_fixture_env "$C12"
+raw_tar12="${C12}/raw.tar"
+build_tar_payload "$C12" "$raw_tar12" "safe"
+cp -- "$raw_tar12" "${C12}/bundle/archive.tar.enc"
+HEX_C12="$(hash_file_sha256 "${C12}/bundle/archive.tar.enc")"
+printf '%s  ./archive.tar.enc\n' "$HEX_C12" > "${C12}/bundle/MANIFEST.sha256"
+runner12="${C12}/run_case.sh"
+cat > "$runner12" <<'EOF'
+set -eu
+umask 077
+
+RESTORE_LIB="$1"
+CASE_DIR="$2"
+FORCE_MID_TRAP="$3"
+
+export TMPDIR="${CASE_DIR}/tmp"
+export LC_ALL=C
+
+ADAPTED_LIB="${CASE_DIR}/tmp/restore_adapted.sh"
+awk '
+  /^set -eu$/ { next }
+  /^umask 077$/ { next }
+  /^trap .* EXIT/ { next }
+  { print }
+' "$RESTORE_LIB" > "$ADAPTED_LIB"
+
+. "$ADAPTED_LIB"
+
+prepare_passphrase_fd3() {
+  EZ_PASSPHRASE_FILE="$(mktemp "${TMPDIR}/ez_pass.XXXXXX")"
+  chmod 0600 -- "$EZ_PASSPHRASE_FILE"
+  printf 'test-secret\n' > "$EZ_PASSPHRASE_FILE"
+  exec 3< "$EZ_PASSPHRASE_FILE"
+}
+
+_ez_cleanup_passphrase() {
+  exec 3<&- 2>/dev/null || true
+  if [ -n "${EZ_PASSPHRASE_FILE:-}" ] && [ -e "$EZ_PASSPHRASE_FILE" ]; then
+    rm -f -- "$EZ_PASSPHRASE_FILE"
+  fi
+  EZ_PASSPHRASE_FILE=""
+}
+
+run_pv_decrypt_stage() {
+  staged_enc="$1"
+  staged_tar="$2"
+  _limit="$3"
+  _status_prefix="$4"
+  IFS= read -r _secret <&3 || true
+  cat -- "$staged_enc" > "$staged_tar"
+}
+
+restore_encrypted_bundle "${CASE_DIR}/bundle" "${CASE_DIR}/restore" "archive.tar.enc"
+EOF
+set +e
+# shellcheck disable=SC2086
+${SHELL_BIN} "$runner12" "$RESTORE_LIB" "$C12" "0" >"$LOG12" 2>&1
+rc12=$?
+set -e
+if [ "$rc12" -eq 0 ]; then
+  if [ -f "${C12}/restore/sub/note.txt" ] && assert_scratch_clean "$C12" "manifest lone ./ acceptance"; then
     record_pass "manifest lone ./ acceptance"
+  else
+    record_fail "manifest lone ./ acceptance" "restore succeeded but expected file or cleanup missing"
   fi
 else
   record_fail "manifest lone ./ acceptance" "unexpected failure: $(cat "$LOG12")"
