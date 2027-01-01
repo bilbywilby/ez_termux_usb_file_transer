@@ -15,10 +15,10 @@ run_test() {
     local test_name="$1"
     local input="$2"
     local expected="$3"
-    
+
     local actual
     actual=$(sanitize_filename "$input")
-    
+
     if [ "$actual" = "$expected" ]; then
         echo "PASS: $test_name"
         PASS=$((PASS + 1))

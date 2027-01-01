@@ -1,0 +1,40 @@
+1mez_usb_transfer.sh0m — Termux / Android → USB Flash Drive Transfer Tool (v1.2.0)
+
+1mQuick start:0m
+  ./ez_usb_transfer.sh --find-usb              # 1) find your USB mount
+  ./ez_usb_transfer.sh --doctor                # 2) check space/tools
+  ./ez_usb_transfer.sh --src "$HOME/projects" --dest auto --tar --split 4096m  # 3) backup
+
+1mUsage:0m
+  ./ez_usb_transfer.sh [OPTIONS]
+
+1mOptions:0m
+  (no args)                  Interactive menu (guided)
+  --scan                     Scan and display storage/USB locations
+  --find-usb                 Print USB/removable mount diagnostics (from /proc/mounts)
+  --doctor                   Check environment (space, tools, writable USB)
+  --verify <file.sha256>     Verify checksums from a .sha256 file
+  --src <dir>                Source directory
+  --dest <path|auto>         Destination path, or 'auto' to detect first USB mount
+  --tar                      Backup as a .tar.gz archive (recommended for large backups)
+  --split <size>             Split archive parts (e.g. 4096m). Implies --tar
+  --dry-run                  Show plan only; do not copy/write
+  --yes                      Skip "Proceed?" prompt (non-interactive safe mode; --delete still confirms)
+  --restore <archive>        Restore a .tar.gz or split .tar.gz.part-* set
+  --to <dir>                 Destination directory for --restore
+  --bridge <dir>             Copy a backup file to a shared bridge dir (e.g. /mnt/shared/Download)
+  --delete                   Delete source after successful verified copy (DANGEROUS)
+  -h, --help                 Show this help
+
+1mExamples:0m
+  ./ez_usb_transfer.sh --find-usb
+  ./ez_usb_transfer.sh --doctor
+  ./ez_usb_transfer.sh --src "$HOME/projects" --dest auto
+  ./ez_usb_transfer.sh --src "$HOME" --dest /mnt/media_rw/A6A0-C17C --tar --split 4096m
+  ./ez_usb_transfer.sh --verify /mnt/media_rw/A6A0-C17C/home-backup-2026-12-31.tar.gz.sha256
+
+1mHints:0m
+  - USB on Android is often: /mnt/media_rw/<UUID>  (example: /mnt/media_rw/A6A0-C17C)
+  - exFAT may reject permission metadata; tar.gz keeps perms/symlinks inside the archive.
+  - For big backups, prefer --tar --split 4096m.
+  - In a VM/proot with no USB: use /mnt/shared bridge (docs/DROID_VM_BRIDGE.md).

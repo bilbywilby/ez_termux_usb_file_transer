@@ -1,0 +1,35 @@
+name: Script Validation
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Install validation tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y p7zip-full shellcheck
+
+      - name: Syntax check (bash -n)
+        run: |
+          find . -name '*.sh' -type f | while read script; do
+            bash -n "$script" || exit 1
+          done
+
+      - name: ShellCheck
+        run: |
+          find . -name '*.sh' -type f | while read script; do
+            shellcheck -f git "$script" || exit 1
+          done
+
+      - name: Run smoke tests
+        run: |
+          bash tests/smoke.sh
+          exit $?

@@ -102,7 +102,7 @@ perform_transfer() {
   # Verify and update manifest - check overall transfer integrity
   src_count=$(find "$src" -type f 2>/dev/null | wc -l | tr -d ' ')
   dest_count=$(find "$dest" -type f 2>/dev/null | wc -l | tr -d ' ')
-  
+
   if [ "$dest_count" -ge "$src_count" ]; then
     manifest_update "$src" "VERIFIED" "" "$src_count files" "$dest_count files"
     log "INFO" "Manifest updated: $src -> VERIFIED ($dest_count/$src_count files)"
@@ -515,4 +515,107 @@ secure_passphrase() {
     # CRITICAL: Unset immediately after transfer configuration
     # The actual unset happens after the transfer initiates in perform_transfer
     unset password
+}
+
+# Passphrase trap chaining & cleanup state (fd-3 scoped)
+EZ_PASS_TMP=""
+
+_ez_cleanup_passphrase() {
+	# Close fd 3 if open
+	if { : <&3; } 2>/dev/null; then
+		exec 3<&- 2>/dev/null || true
+	fi
+	# Remove temp file
+	if [ -n "${EZ_PASS_TMP:-}" ] && [ -e "$EZ_PASS_TMP" ]; then
+		: > "$EZ_PASS_TMP" 2>/dev/null || true
+		rm -f -- "$EZ_PASS_TMP"
+		EZ_PASS_TMP=""
+	fi
+}
+
+# Capture and chain previous EXIT trap
+_ez_install_exit_trap() {
+	# Capture previous EXIT trap command if any (best-effort, bash-compatible)
+	EZ_PREV_EXIT_TRAP=""
+	EZ_TRAP_OWNER_PID="$$"
+	if ( trap -p EXIT ) >/dev/null 2>&1; then
+		EZ_PREV_EXIT_TRAP="$(trap -p EXIT 2>/dev/null | sed -n "s/^trap -- '\(.*\)' EXIT$/\1/p")"
+	fi
+	trap '_ez_on_exit' EXIT
+}
+
+_ez_on_exit() {
+	_ez_cleanup_passphrase
+	# Only run previous trap in the shell that installed it (avoid subshell cleanup cascades)
+	if [ "${EZ_TRAP_OWNER_PID:-}" = "$$" ] && [ -n "${EZ_PREV_EXIT_TRAP:-}" ]; then
+		eval "$EZ_PREV_EXIT_TRAP"
+	fi
+}
+
+prepare_passphrase_fd3() {
+	src_mode="$1"
+	src_val="$2"
+	pass_file=""
+
+	case "$src_mode" in
+		keyfile)
+			[ -r "$src_val" ] || return 1
+			pass_file="$src_val"
+			;;
+		env)
+			eval "src_val=\${$src_val-}"
+			[ -n "$src_val" ] || return 1
+			pass_file="$(mktemp "${TMPDIR:-/tmp}/ez_pass.XXXXXX")" || return 1
+			chmod 0600 "$pass_file"
+			EZ_PASS_TMP="$pass_file"
+			printf '%s\n' "$src_val" > "$pass_file"
+			;;
+		passphrase)
+			[ -n "$src_val" ] || return 1
+			pass_file="$(mktemp "${TMPDIR:-/tmp}/ez_pass.XXXXXX")" || return 1
+			chmod 0600 "$pass_file"
+			EZ_PASS_TMP="$pass_file"
+			printf '%s\n' "$src_val" > "$pass_file"
+			;;
+		*)
+			return 2
+			;;
+	esac
+
+	_ez_install_exit_trap
+	exec 3<"$pass_file"
+}
+
+archive_encrypt_stream() {
+	src_dir="$1"
+	out_tmp="$2"
+	limit_rate="${3:-}"
+	rc=0
+	pv_warned=0
+
+	if [ -n "$limit_rate" ]; then
+		if command -v pv >/dev/null 2>&1; then
+			(
+				exec 3<&-
+				tar -cf - -C "$src_dir" . | pv -L "$limit_rate"
+			) | openssl enc -aes-256-cbc -salt -pbkdf2 -iter 600000 -pass fd:3 -out "$out_tmp" || rc=$?
+		else
+			printf 'warning: pv not found; transferring without rate limiting\n' >&2
+			pv_warned=1
+			(
+				exec 3<&-
+				tar -cf - -C "$src_dir" .
+			) | openssl enc -aes-256-cbc -salt -pbkdf2 -iter 600000 -pass fd:3 -out "$out_tmp" || rc=$?
+		fi
+	else
+		(
+			exec 3<&-
+			tar -cf - -C "$src_dir" .
+		) | openssl enc -aes-256-cbc -salt -pbkdf2 -iter 600000 -pass fd:3 -out "$out_tmp" || rc=$?
+	fi
+
+	exec 3<&- 2>/dev/null || true
+	_ez_cleanup_passphrase
+	[ "$pv_warned" -eq 1 ] && :
+	return "$rc"
 }
