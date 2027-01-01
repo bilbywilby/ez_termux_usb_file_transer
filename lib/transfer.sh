@@ -591,7 +591,6 @@ archive_encrypt_stream() {
 	out_tmp="$2"
 	limit_rate="${3:-}"
 	rc=0
-	pv_warned=0
 
 	if [ -n "$limit_rate" ]; then
 		if command -v pv >/dev/null 2>&1; then
@@ -601,7 +600,6 @@ archive_encrypt_stream() {
 			) | openssl enc -aes-256-cbc -salt -pbkdf2 -iter 600000 -pass fd:3 -out "$out_tmp" || rc=$?
 		else
 			printf 'warning: pv not found; transferring without rate limiting\n' >&2
-			pv_warned=1
 			(
 				exec 3<&-
 				tar -cf - -C "$src_dir" .
@@ -616,6 +614,5 @@ archive_encrypt_stream() {
 
 	exec 3<&- 2>/dev/null || true
 	_ez_cleanup_passphrase
-	[ "$pv_warned" -eq 1 ] && :
 	return "$rc"
 }

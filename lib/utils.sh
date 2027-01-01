@@ -35,6 +35,24 @@ pause() {
     read -r || true
   fi
 }
+
+log() {
+  # log LEVEL MESSAGE
+  local level="${1:-INFO}"
+  shift || true
+  local msg="$*"
+  local ts logfile
+  ts="$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || printf '')"
+  logfile="${LOG_FILE:-$HOME/.ez_usb_transfer.log}"
+  printf '%s [%s] %s\n' "$ts" "$level" "$msg" >> "$logfile" 2>/dev/null || true
+}
+
+next_step() {
+  # Show a suggested next action (non-fatal helper)
+  local msg="$*"
+  [ -n "$msg" ] || return 0
+  printf "  ${DIM}Next:${NC} %s\n" "$msg"
+}
 # Filename sanitizer for exFAT/FAT32/Windows compatibility
 sanitize_filename() {
   local filename="$1"

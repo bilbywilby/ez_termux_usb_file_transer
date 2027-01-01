@@ -31,6 +31,8 @@ source "$LIB_DIR/utils.sh"
 # shellcheck disable=SC1091
 source "$LIB_DIR/detect.sh"
 # shellcheck disable=SC1091
+source "$LIB_DIR/manifest.sh"
+# shellcheck disable=SC1091
 source "$LIB_DIR/transfer.sh"
 
 # Defaults
