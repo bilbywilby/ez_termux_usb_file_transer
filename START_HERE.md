@@ -66,6 +66,7 @@ bash ./ez_usb_transfer.sh --verify /mnt/media_rw/<UUID>/<your-backup>.sha256
 ## If something goes wrong
 
 - USB not found: `docs/TROUBLESHOOTING.md`
+- Need Shizuku/Shevery route: `docs/SHIZUKU_SHEVERY_ROUTE.md`
 - Using a Debian VM/proot and USB is not visible: `docs/DROID_VM_BRIDGE.md`
 - "No space left on device": run `df -h` and clear temp/cache before retrying
 

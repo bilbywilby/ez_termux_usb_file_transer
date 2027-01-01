@@ -73,7 +73,8 @@ What worked in practice:
 - `$HOME` backed up as split `tar.gz` parts + `sha256sum -c` verified.
 - `/sdcard` backed up as `tar.gz` + verified.
 - A Debian VM (`droid`) couldn't see the USB, so backup was copied via `/mnt/shared` (virtiofs) to Android, then to USB. See [docs/DROID_VM_BRIDGE.md)
-- Why files don't cross environments: [docs/PIXEL_TERMINAL_ACCESS.md](docs/PIXEL_TERMINAL_ACCESS.md)](docs/DROID_VM_BRIDGE.md).
+- **Why files don't cross Termux/Droid VM/Pixel:** [docs/PIXEL_TERMINAL_ACCESS.md](docs/PIXEL_TERMINAL_ACCESS.md).
+- **Shizuku/Shevery route (permission/elevated file access):** [docs/SHIZUKU_SHEVERY_ROUTE.md](docs/SHIZUKU_SHEVERY_ROUTE.md).
 
 ## Common problems
 
